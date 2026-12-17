@@ -155,12 +155,20 @@ impl Boveda {
 
     /// Reemplaza la entrada con ese nombre y guarda.
     pub fn actualizar(&mut self, nombre: &str, mut nueva: Entrada) -> Result<(), Error> {
+        if nueva.nombre.is_empty() {
+            return Err(Error::NombreVacio);
+        }
         let n = nombre.trim().to_lowercase();
         let i = self
             .entradas
             .iter()
             .position(|e| e.nombre.to_lowercase() == n)
             .ok_or_else(|| Error::NoEncontrada(nombre.to_string()))?;
+        // Si le cambia el nombre, que no choque con otra entrada.
+        let nuevo = nueva.nombre.to_lowercase();
+        if self.entradas.iter().enumerate().any(|(j, e)| j != i && e.nombre.to_lowercase() == nuevo) {
+            return Err(Error::NombreRepetido(nueva.nombre.clone()));
+        }
         nueva.modificada = ahora();
         self.entradas[i] = nueva;
         self.entradas.sort_by_key(|e| e.nombre.to_lowercase());
@@ -281,6 +289,22 @@ mod pruebas {
         b.eliminar("banco").unwrap();
         assert!(b.buscar("banco").is_none());
         assert!(b.eliminar("banco").is_err());
+    }
+
+    #[test]
+    fn renombrar_sin_chocar() {
+        let r = ruta_prueba("i.boveda");
+        let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        b.agregar(Entrada::nueva("Banco", "u", "1", "")).unwrap();
+        b.agregar(Entrada::nueva("Correo", "u", "2", "")).unwrap();
+        assert!(matches!(
+            b.actualizar("correo", Entrada::nueva("BANCO", "u", "2", "")),
+            Err(Error::NombreRepetido(_))
+        ));
+        assert!(matches!(b.actualizar("correo", Entrada::nueva(" ", "u", "2", "")), Err(Error::NombreVacio)));
+        // Cambiar solo mayúsculas de su propio nombre sí se puede.
+        b.actualizar("correo", Entrada::nueva("CORREO", "u", "2", "")).unwrap();
+        assert_eq!(b.entradas().len(), 2);
     }
 
     #[test]
