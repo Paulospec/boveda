@@ -1,0 +1,39 @@
+//! Núcleo del gestor de contraseñas: cifrado, formato del archivo y generador.
+//! No tiene pantallas: la terminal (`cli`) y la app de escritorio lo usan por igual.
+
+pub mod boveda;
+pub mod cifrado;
+pub mod generador;
+
+pub use boveda::{Boveda, Entrada};
+pub use generador::{Opciones, generar};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("contraseña maestra incorrecta o archivo dañado")]
+    ContrasenaIncorrecta,
+    #[error("el archivo no es una bóveda válida")]
+    FormatoInvalido,
+    #[error("versión de bóveda desconocida ({0}); actualiza el programa")]
+    VersionDesconocida(u8),
+    #[error("no existe la bóveda; créala primero")]
+    NoExiste,
+    #[error("ya existe una bóveda en esa ruta")]
+    YaExiste,
+    #[error("la contraseña maestra debe tener al menos 8 caracteres")]
+    MaestraCorta,
+    #[error("el nombre no puede estar vacío")]
+    NombreVacio,
+    #[error("ya hay una entrada llamada «{0}»")]
+    NombreRepetido(String),
+    #[error("no hay ninguna entrada llamada «{0}»")]
+    NoEncontrada(String),
+    #[error("largo de contraseña inválido")]
+    LargoInvalido,
+    #[error("no se pudo cifrar")]
+    Cifrado,
+    #[error("el sistema no entregó números al azar")]
+    Azar,
+    #[error("error de archivo: {0}")]
+    Archivo(#[from] std::io::Error),
+}

@@ -1,0 +1,301 @@
+//! La bóveda: un solo archivo cifrado con todas las entradas.
+//!
+//! Formato del archivo (versión 1):
+//!
+//! ```text
+//! "BOVEDA" (6) | versión (1) | memoria (4) | iteraciones (4) | paralelismo (4) | sal (16) | nonce (12) | contenido cifrado
+//! └──────────────────────────── cabecera: no va cifrada, pero AES-GCM la protege ──────────────────────┘
+//! ```
+//!
+//! Todo el contenido (nombres de sitios, usuarios, contraseñas y notas) va cifrado junto.
+//! Así, quien tenga el archivo no puede ver ni siquiera qué sitios hay ni cuántos.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+
+use crate::Error;
+use crate::cifrado::{self, Costo, LARGO_NONCE, LARGO_SAL, Llave};
+
+const MAGIA: &[u8; 6] = b"BOVEDA";
+const VERSION: u8 = 1;
+const LARGO_CABECERA: usize = 6 + 1 + 4 * 3 + LARGO_SAL + LARGO_NONCE;
+
+/// Una cuenta guardada. Sus textos se borran de la memoria al soltarla.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
+pub struct Entrada {
+    pub nombre: String,
+    pub usuario: String,
+    pub contrasena: String,
+    pub notas: String,
+    /// Segundos desde 1970 (UTC).
+    pub modificada: u64,
+}
+
+impl Entrada {
+    pub fn nueva(nombre: &str, usuario: &str, contrasena: &str, notas: &str) -> Entrada {
+        Entrada {
+            nombre: nombre.trim().to_string(),
+            usuario: usuario.to_string(),
+            contrasena: contrasena.to_string(),
+            notas: notas.to_string(),
+            modificada: ahora(),
+        }
+    }
+}
+
+fn ahora() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Una bóveda abierta: la llave está en memoria hasta que se suelta (y ahí se borra).
+pub struct Boveda {
+    ruta: PathBuf,
+    costo: Costo,
+    sal: [u8; LARGO_SAL],
+    llave: Llave,
+    entradas: Vec<Entrada>,
+}
+
+impl Boveda {
+    /// Crea una bóveda nueva y vacía. No pisa un archivo que ya exista.
+    pub fn crear(ruta: impl AsRef<Path>, maestra: &str) -> Result<Boveda, Error> {
+        Self::crear_con_costo(ruta, maestra, Costo::NORMAL)
+    }
+
+    pub(crate) fn crear_con_costo(
+        ruta: impl AsRef<Path>,
+        maestra: &str,
+        costo: Costo,
+    ) -> Result<Boveda, Error> {
+        let ruta = ruta.as_ref().to_path_buf();
+        if ruta.exists() {
+            return Err(Error::YaExiste);
+        }
+        if maestra.chars().count() < 8 {
+            return Err(Error::MaestraCorta);
+        }
+        let sal = cifrado::azar::<LARGO_SAL>()?;
+        let llave = cifrado::derivar_llave(maestra, &sal, costo)?;
+        let b = Boveda { ruta, costo, sal, llave, entradas: Vec::new() };
+        b.guardar()?;
+        Ok(b)
+    }
+
+    /// Abre una bóveda con la contraseña maestra.
+    pub fn abrir(ruta: impl AsRef<Path>, maestra: &str) -> Result<Boveda, Error> {
+        let ruta = ruta.as_ref().to_path_buf();
+        let datos = fs::read(&ruta).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => Error::NoExiste,
+            _ => Error::Archivo(e),
+        })?;
+        if datos.len() < LARGO_CABECERA || &datos[..6] != MAGIA {
+            return Err(Error::FormatoInvalido);
+        }
+        if datos[6] != VERSION {
+            return Err(Error::VersionDesconocida(datos[6]));
+        }
+        let u32_en = |i: usize| u32::from_le_bytes(datos[i..i + 4].try_into().unwrap());
+        let costo = Costo { memoria_kib: u32_en(7), iteraciones: u32_en(11), paralelismo: u32_en(15) };
+        let sal: [u8; LARGO_SAL] = datos[19..35].try_into().unwrap();
+        let nonce: [u8; LARGO_NONCE] = datos[35..47].try_into().unwrap();
+        let (cabecera, cifrado) = datos.split_at(LARGO_CABECERA);
+
+        let llave = cifrado::derivar_llave(maestra, &sal, costo)?;
+        let texto = cifrado::descifrar(&llave, &nonce, cifrado, cabecera)?;
+        let entradas: Vec<Entrada> =
+            serde_json::from_slice(&texto).map_err(|_| Error::FormatoInvalido)?;
+        Ok(Boveda { ruta, costo, sal, llave, entradas })
+    }
+
+    /// Guarda en el disco. Cada guardado usa un nonce nuevo al azar (AES-GCM nunca debe
+    /// repetir un nonce con la misma llave).
+    pub fn guardar(&self) -> Result<(), Error> {
+        let nonce = cifrado::azar::<LARGO_NONCE>()?;
+        let mut cabecera = Vec::with_capacity(LARGO_CABECERA);
+        cabecera.extend_from_slice(MAGIA);
+        cabecera.push(VERSION);
+        cabecera.extend_from_slice(&self.costo.memoria_kib.to_le_bytes());
+        cabecera.extend_from_slice(&self.costo.iteraciones.to_le_bytes());
+        cabecera.extend_from_slice(&self.costo.paralelismo.to_le_bytes());
+        cabecera.extend_from_slice(&self.sal);
+        cabecera.extend_from_slice(&nonce);
+
+        let texto = Zeroizing::new(serde_json::to_vec(&self.entradas).map_err(|_| Error::Cifrado)?);
+        let cifrado = cifrado::cifrar(&self.llave, &nonce, &texto, &cabecera)?;
+        escribir_seguro(&self.ruta, &[&cabecera, &cifrado])
+    }
+
+    pub fn entradas(&self) -> &[Entrada] {
+        &self.entradas
+    }
+
+    /// Busca por nombre exacto, sin importar mayúsculas.
+    pub fn buscar(&self, nombre: &str) -> Option<&Entrada> {
+        let n = nombre.trim().to_lowercase();
+        self.entradas.iter().find(|e| e.nombre.to_lowercase() == n)
+    }
+
+    /// Agrega una entrada nueva y guarda.
+    pub fn agregar(&mut self, entrada: Entrada) -> Result<(), Error> {
+        if entrada.nombre.is_empty() {
+            return Err(Error::NombreVacio);
+        }
+        if self.buscar(&entrada.nombre).is_some() {
+            return Err(Error::NombreRepetido(entrada.nombre.clone()));
+        }
+        self.entradas.push(entrada);
+        self.entradas.sort_by_key(|e| e.nombre.to_lowercase());
+        self.guardar()
+    }
+
+    /// Reemplaza la entrada con ese nombre y guarda.
+    pub fn actualizar(&mut self, nombre: &str, mut nueva: Entrada) -> Result<(), Error> {
+        let n = nombre.trim().to_lowercase();
+        let i = self
+            .entradas
+            .iter()
+            .position(|e| e.nombre.to_lowercase() == n)
+            .ok_or_else(|| Error::NoEncontrada(nombre.to_string()))?;
+        nueva.modificada = ahora();
+        self.entradas[i] = nueva;
+        self.entradas.sort_by_key(|e| e.nombre.to_lowercase());
+        self.guardar()
+    }
+
+    /// Borra la entrada con ese nombre y guarda.
+    pub fn eliminar(&mut self, nombre: &str) -> Result<(), Error> {
+        let n = nombre.trim().to_lowercase();
+        let antes = self.entradas.len();
+        self.entradas.retain(|e| e.nombre.to_lowercase() != n);
+        if self.entradas.len() == antes {
+            return Err(Error::NoEncontrada(nombre.to_string()));
+        }
+        self.guardar()
+    }
+
+    /// Cambia la contraseña maestra: sal nueva, llave nueva, y se vuelve a cifrar todo.
+    pub fn cambiar_maestra(&mut self, nueva: &str) -> Result<(), Error> {
+        if nueva.chars().count() < 8 {
+            return Err(Error::MaestraCorta);
+        }
+        let sal = cifrado::azar::<LARGO_SAL>()?;
+        self.llave = cifrado::derivar_llave(nueva, &sal, self.costo)?;
+        self.sal = sal;
+        self.guardar()
+    }
+}
+
+/// Escribe primero en un archivo temporal y después lo renombra encima del original.
+/// Si se corta la luz a la mitad, queda la bóveda vieja entera, nunca una a medias.
+fn escribir_seguro(ruta: &Path, partes: &[&[u8]]) -> Result<(), Error> {
+    let mut tmp = ruta.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    {
+        let mut opciones = fs::OpenOptions::new();
+        opciones.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opciones.mode(0o600); // solo el dueño puede leerlo
+        }
+        let mut f = opciones.open(&tmp).map_err(Error::Archivo)?;
+        for p in partes {
+            f.write_all(p).map_err(Error::Archivo)?;
+        }
+        f.sync_all().map_err(Error::Archivo)?;
+    }
+    fs::rename(&tmp, ruta).map_err(Error::Archivo)
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    fn ruta_prueba(nombre: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("boveda-pruebas-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let r = dir.join(nombre);
+        let _ = fs::remove_file(&r);
+        r
+    }
+
+    #[test]
+    fn crear_agregar_y_volver_a_abrir() {
+        let r = ruta_prueba("a.boveda");
+        let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        b.agregar(Entrada::nueva("Gmail", "yo@correo.com", "secreta", "")).unwrap();
+        drop(b);
+        let b = Boveda::abrir(&r, "maestra123").unwrap();
+        assert_eq!(b.buscar("gmail").unwrap().contrasena, "secreta");
+    }
+
+    #[test]
+    fn el_archivo_no_muestra_nada() {
+        let r = ruta_prueba("b.boveda");
+        let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        b.agregar(Entrada::nueva("Gmail", "yo@correo.com", "secreta", "")).unwrap();
+        let datos = fs::read(&r).unwrap();
+        let texto = String::from_utf8_lossy(&datos);
+        assert!(!texto.contains("Gmail") && !texto.contains("secreta") && !texto.contains("correo"));
+    }
+
+    #[test]
+    fn maestra_incorrecta() {
+        let r = ruta_prueba("c.boveda");
+        Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        assert!(matches!(Boveda::abrir(&r, "maestra124"), Err(Error::ContrasenaIncorrecta)));
+    }
+
+    #[test]
+    fn archivo_alterado() {
+        let r = ruta_prueba("d.boveda");
+        Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        let mut datos = fs::read(&r).unwrap();
+        let ultimo = datos.len() - 1;
+        datos[ultimo] ^= 1;
+        fs::write(&r, &datos).unwrap();
+        assert!(Boveda::abrir(&r, "maestra123").is_err());
+    }
+
+    #[test]
+    fn no_pisa_una_boveda_existente() {
+        let r = ruta_prueba("e.boveda");
+        Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        assert!(matches!(Boveda::crear_con_costo(&r, "otra12345", Costo::PRUEBAS), Err(Error::YaExiste)));
+    }
+
+    #[test]
+    fn nombres_repetidos_actualizar_y_eliminar() {
+        let r = ruta_prueba("f.boveda");
+        let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        b.agregar(Entrada::nueva("Banco", "u", "1", "")).unwrap();
+        assert!(b.agregar(Entrada::nueva("banco", "u", "2", "")).is_err());
+        b.actualizar("BANCO", Entrada::nueva("Banco", "u", "nueva", "")).unwrap();
+        assert_eq!(b.buscar("banco").unwrap().contrasena, "nueva");
+        b.eliminar("banco").unwrap();
+        assert!(b.buscar("banco").is_none());
+        assert!(b.eliminar("banco").is_err());
+    }
+
+    #[test]
+    fn cambiar_maestra() {
+        let r = ruta_prueba("g.boveda");
+        let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        b.agregar(Entrada::nueva("X", "u", "p", "")).unwrap();
+        b.cambiar_maestra("nueva-maestra").unwrap();
+        assert!(Boveda::abrir(&r, "maestra123").is_err());
+        assert_eq!(Boveda::abrir(&r, "nueva-maestra").unwrap().entradas().len(), 1);
+    }
+
+    #[test]
+    fn maestra_corta() {
+        let r = ruta_prueba("h.boveda");
+        assert!(matches!(Boveda::crear_con_costo(&r, "corta", Costo::PRUEBAS), Err(Error::MaestraCorta)));
+    }
+}
