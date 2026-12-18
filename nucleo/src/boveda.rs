@@ -32,17 +32,21 @@ pub struct Entrada {
     pub usuario: String,
     pub contrasena: String,
     pub notas: String,
+    /// Juegos, Banco, Redes... Vacía = sin categoría.
+    #[serde(default)]
+    pub categoria: String,
     /// Segundos desde 1970 (UTC).
     pub modificada: u64,
 }
 
 impl Entrada {
-    pub fn nueva(nombre: &str, usuario: &str, contrasena: &str, notas: &str) -> Entrada {
+    pub fn nueva(nombre: &str, usuario: &str, contrasena: &str, notas: &str, categoria: &str) -> Entrada {
         Entrada {
             nombre: nombre.trim().to_string(),
             usuario: usuario.to_string(),
             contrasena: contrasena.to_string(),
             notas: notas.to_string(),
+            categoria: categoria.trim().to_string(),
             modificada: ahora(),
         }
     }
@@ -132,6 +136,24 @@ impl Boveda {
 
     pub fn entradas(&self) -> &[Entrada] {
         &self.entradas
+    }
+
+    /// Las categorías en uso, sin repetir y en orden alfabético.
+    pub fn categorias(&self) -> Vec<String> {
+        let mut c: Vec<String> = Vec::new();
+        for e in &self.entradas {
+            if !e.categoria.is_empty() && !c.iter().any(|x| x.to_lowercase() == e.categoria.to_lowercase()) {
+                c.push(e.categoria.clone());
+            }
+        }
+        c.sort_by_key(|x| x.to_lowercase());
+        c
+    }
+
+    /// Dónde está el archivo. Para un respaldo basta copiarlo tal cual: va cifrado y
+    /// la copia se abre con la misma contraseña maestra.
+    pub fn ruta(&self) -> &Path {
+        &self.ruta
     }
 
     /// Busca por nombre exacto, sin importar mayúsculas.
@@ -237,7 +259,7 @@ mod pruebas {
     fn crear_agregar_y_volver_a_abrir() {
         let r = ruta_prueba("a.boveda");
         let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
-        b.agregar(Entrada::nueva("Gmail", "yo@correo.com", "secreta", "")).unwrap();
+        b.agregar(Entrada::nueva("Gmail", "yo@correo.com", "secreta", "", "")).unwrap();
         drop(b);
         let b = Boveda::abrir(&r, "maestra123").unwrap();
         assert_eq!(b.buscar("gmail").unwrap().contrasena, "secreta");
@@ -247,7 +269,7 @@ mod pruebas {
     fn el_archivo_no_muestra_nada() {
         let r = ruta_prueba("b.boveda");
         let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
-        b.agregar(Entrada::nueva("Gmail", "yo@correo.com", "secreta", "")).unwrap();
+        b.agregar(Entrada::nueva("Gmail", "yo@correo.com", "secreta", "", "")).unwrap();
         let datos = fs::read(&r).unwrap();
         let texto = String::from_utf8_lossy(&datos);
         assert!(!texto.contains("Gmail") && !texto.contains("secreta") && !texto.contains("correo"));
@@ -282,9 +304,9 @@ mod pruebas {
     fn nombres_repetidos_actualizar_y_eliminar() {
         let r = ruta_prueba("f.boveda");
         let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
-        b.agregar(Entrada::nueva("Banco", "u", "1", "")).unwrap();
-        assert!(b.agregar(Entrada::nueva("banco", "u", "2", "")).is_err());
-        b.actualizar("BANCO", Entrada::nueva("Banco", "u", "nueva", "")).unwrap();
+        b.agregar(Entrada::nueva("Banco", "u", "1", "", "")).unwrap();
+        assert!(b.agregar(Entrada::nueva("banco", "u", "2", "", "")).is_err());
+        b.actualizar("BANCO", Entrada::nueva("Banco", "u", "nueva", "", "")).unwrap();
         assert_eq!(b.buscar("banco").unwrap().contrasena, "nueva");
         b.eliminar("banco").unwrap();
         assert!(b.buscar("banco").is_none());
@@ -295,15 +317,15 @@ mod pruebas {
     fn renombrar_sin_chocar() {
         let r = ruta_prueba("i.boveda");
         let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
-        b.agregar(Entrada::nueva("Banco", "u", "1", "")).unwrap();
-        b.agregar(Entrada::nueva("Correo", "u", "2", "")).unwrap();
+        b.agregar(Entrada::nueva("Banco", "u", "1", "", "")).unwrap();
+        b.agregar(Entrada::nueva("Correo", "u", "2", "", "")).unwrap();
         assert!(matches!(
-            b.actualizar("correo", Entrada::nueva("BANCO", "u", "2", "")),
+            b.actualizar("correo", Entrada::nueva("BANCO", "u", "2", "", "")),
             Err(Error::NombreRepetido(_))
         ));
-        assert!(matches!(b.actualizar("correo", Entrada::nueva(" ", "u", "2", "")), Err(Error::NombreVacio)));
+        assert!(matches!(b.actualizar("correo", Entrada::nueva(" ", "u", "2", "", "")), Err(Error::NombreVacio)));
         // Cambiar solo mayúsculas de su propio nombre sí se puede.
-        b.actualizar("correo", Entrada::nueva("CORREO", "u", "2", "")).unwrap();
+        b.actualizar("correo", Entrada::nueva("CORREO", "u", "2", "", "")).unwrap();
         assert_eq!(b.entradas().len(), 2);
     }
 
@@ -311,10 +333,34 @@ mod pruebas {
     fn cambiar_maestra() {
         let r = ruta_prueba("g.boveda");
         let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
-        b.agregar(Entrada::nueva("X", "u", "p", "")).unwrap();
+        b.agregar(Entrada::nueva("X", "u", "p", "", "")).unwrap();
         b.cambiar_maestra("nueva-maestra").unwrap();
         assert!(Boveda::abrir(&r, "maestra123").is_err());
         assert_eq!(Boveda::abrir(&r, "nueva-maestra").unwrap().entradas().len(), 1);
+    }
+
+    #[test]
+    fn categorias() {
+        let r = ruta_prueba("j.boveda");
+        let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        b.agregar(Entrada::nueva("LoL", "u", "1", "", "Juegos")).unwrap();
+        b.agregar(Entrada::nueva("Banco", "u", "1234", "", " Banco ")).unwrap();
+        b.agregar(Entrada::nueva("Steam", "u", "1", "", "juegos")).unwrap();
+        b.agregar(Entrada::nueva("Otra", "u", "1", "", "")).unwrap();
+        assert_eq!(b.categorias(), vec!["Banco", "Juegos"]);
+        drop(b);
+        let b = Boveda::abrir(&r, "maestra123").unwrap();
+        assert_eq!(b.buscar("lol").unwrap().categoria, "Juegos");
+    }
+
+    #[test]
+    fn abre_bovedas_sin_categoria() {
+        // Las entradas guardadas antes de existir la categoría siguen abriendo.
+        let e: Entrada = serde_json::from_str(
+            r#"{"nombre":"X","usuario":"u","contrasena":"p","notas":"","modificada":0}"#,
+        )
+        .unwrap();
+        assert_eq!(e.categoria, "");
     }
 
     #[test]

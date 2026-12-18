@@ -1,3 +1,5 @@
 target/
 *.boveda
 *.boveda.tmp
+android/build/
+android/firma.keystore

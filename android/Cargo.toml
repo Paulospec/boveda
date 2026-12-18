@@ -1,0 +1,16 @@
+[package]
+name = "boveda-android"
+version = "0.1.0"
+edition = "2024"
+description = "Puente JNI entre el núcleo y la app de Android"
+
+[lib]
+name = "boveda"
+crate-type = ["cdylib"]
+
+[dependencies]
+nucleo = { path = "../nucleo" }
+jni = "0.21"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+zeroize = "1.9.2"

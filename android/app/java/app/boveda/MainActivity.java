@@ -1,0 +1,1067 @@
+package app.boveda;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PersistableBundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.ArrayAdapter;
+import android.widget.AutoCompleteTextView;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
+import java.util.TreeMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Toda la app en una pantalla que va cambiando de contenido:
+ * crear / desbloquear → lista → detalle → editar.
+ *
+ * Seguridad del lado de Android:
+ *  - FLAG_SECURE: sin capturas y en blanco en la lista de apps recientes.
+ *  - Al salir de la app se cierra la bóveda (la llave se borra en Rust).
+ *  - Lo copiado se marca como sensible y se borra del portapapeles a los 30 s.
+ *  - El teclado no aprende lo que escribes (IME_FLAG_NO_PERSONALIZED_LEARNING).
+ */
+public class MainActivity extends Activity {
+    private static final int RESPALDAR = 1, RESTAURAR = 2;
+    private static final int SEGUNDOS_PORTAPAPELES = 30;
+    private static final String[] CATEGORIAS_BASE = {"Banco", "Correo", "Juegos", "Redes", "Universidad", "Trabajo"};
+
+    // Colores
+    private static final int FONDO = 0xFF0F1420, TARJETA = 0xFF1A2232, BORDE = 0xFF2A3446,
+            TEXTO = 0xFFE8ECF4, TENUE = 0xFF8A93A6, ACENTO = 0xFF2F6FED, PELIGRO = 0xFFE5484D, BIEN = 0xFF30A46C;
+
+    /** Todo lo que toca el núcleo corre aquí, en orden, fuera de la pantalla. */
+    private final ExecutorService hilo = Executors.newSingleThreadExecutor();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Runnable limpiarPortapapeles = this::limpiarPortapapeles;
+
+    private File archivo;
+    private float dp;
+    private long h = 0;                 // bóveda abierta (0 = cerrada)
+    private boolean visible;
+    private boolean eligiendoArchivo;   // el selector de archivos no debe bloquear la bóveda
+    private List<JSONObject> cuentas = new ArrayList<>();
+    private String busqueda = "", categoria = null;
+    private Runnable atras;             // qué hace el botón Atrás en la pantalla actual
+
+    // ================= ciclo de vida =================
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        getWindow().setStatusBarColor(FONDO);
+        getWindow().setNavigationBarColor(FONDO);
+        dp = getResources().getDisplayMetrics().density;
+        archivo = new File(getFilesDir(), "principal.boveda");
+        inicio(null);
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        visible = true;
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        visible = false;
+        if (!eligiendoArchivo) bloquear();
+    }
+
+    @Override
+    protected void onDestroy() {
+        bloquear();
+        hilo.shutdown();
+        super.onDestroy();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (atras != null) atras.run();
+        else super.onBackPressed();
+    }
+
+    /** Cierra la bóveda y vuelve a pedir la contraseña maestra. */
+    private void bloquear() {
+        if (h != 0) {
+            final long x = h;
+            h = 0;
+            hilo.execute(() -> Nucleo.cerrar(x));
+        }
+        cuentas = new ArrayList<>();
+        busqueda = "";
+        categoria = null;
+        inicio(null);
+    }
+
+    private void inicio(String aviso) {
+        if (archivo.exists()) pantallaDesbloquear(aviso);
+        else pantallaCrear(aviso);
+    }
+
+    // ================= pantallas =================
+
+    private void pantallaCrear(String aviso) {
+        LinearLayout p = columnaCentrada();
+        p.addView(titulo("Bóveda"));
+        p.addView(texto("Crea tu contraseña maestra (mínimo 8 caracteres). Es la única que vas a tener que recordar.", TENUE, 15));
+        final EditText m1 = campo("Contraseña maestra", true);
+        final EditText m2 = campo("Repítela", true);
+        p.addView(m1);
+        p.addView(m2);
+        p.addView(caja("Si la olvidas, nadie puede abrir la bóveda: ni tú, ni esta app. Anótala en un papel guardado en un lugar seguro.", PELIGRO));
+        final TextView error = texto(aviso == null ? "" : aviso, PELIGRO, 14);
+        p.addView(error);
+        final Button crear = boton("Crear bóveda", ACENTO);
+        p.addView(crear);
+        p.addView(enlace("¿Ya tienes un respaldo? Restaurarlo", v -> elegirRestaurar()));
+        crear.setOnClickListener(v -> {
+            final byte[] a = bytes(m1), b2 = bytes(m2);
+            if (!Arrays.equals(a, b2)) {
+                Arrays.fill(a, (byte) 0);
+                Arrays.fill(b2, (byte) 0);
+                error.setText("Las dos contraseñas no coinciden.");
+                return;
+            }
+            Arrays.fill(b2, (byte) 0);
+            crear.setEnabled(false);
+            error.setTextColor(TENUE);
+            error.setText("Creando…");
+            hilo.execute(() -> {
+                try {
+                    long x = Nucleo.crear(archivo.getPath(), a);
+                    abierta(x);
+                } catch (Exception e) {
+                    ui.post(() -> pantallaCrear(e.getMessage()));
+                } finally {
+                    Arrays.fill(a, (byte) 0);
+                }
+            });
+        });
+        atras = null;
+        mostrar(scroll(p));
+        teclado(m1);
+    }
+
+    private void pantallaDesbloquear(String aviso) {
+        LinearLayout p = columnaCentrada();
+        TextView candado = texto("🔒", TEXTO, 48);
+        candado.setGravity(Gravity.CENTER);
+        p.addView(candado);
+        p.addView(titulo("Bóveda"));
+        final EditText m = campo("Contraseña maestra", true);
+        m.setImeOptions(m.getImeOptions() | EditorInfo.IME_ACTION_DONE);
+        p.addView(m);
+        final boolean esError = aviso != null && !aviso.startsWith("✓");
+        final TextView error = texto(aviso == null ? "" : aviso, esError ? PELIGRO : BIEN, 14);
+        p.addView(error);
+        final Button abrir = boton("Abrir", ACENTO);
+        p.addView(abrir);
+        p.addView(enlace("Restaurar un respaldo", v -> elegirRestaurar()));
+        abrir.setOnClickListener(v -> {
+            final byte[] clave = bytes(m);
+            if (clave.length == 0) return;
+            abrir.setEnabled(false);
+            error.setTextColor(TENUE);
+            error.setText("Abriendo…");
+            hilo.execute(() -> {
+                try {
+                    abierta(Nucleo.abrir(archivo.getPath(), clave));
+                } catch (Exception e) {
+                    ui.post(() -> pantallaDesbloquear(e.getMessage()));
+                } finally {
+                    Arrays.fill(clave, (byte) 0);
+                }
+            });
+        });
+        m.setOnEditorActionListener((v, accion, ev) -> {
+            abrir.performClick();
+            return true;
+        });
+        atras = null;
+        mostrar(scroll(p));
+        teclado(m);
+    }
+
+    /** Se llama desde el hilo del núcleo cuando la bóveda quedó abierta. */
+    private void abierta(long x) {
+        final String json = Nucleo.lista(x);
+        ui.post(() -> {
+            if (!visible && !eligiendoArchivo) {   // saliste de la app mientras abría
+                hilo.execute(() -> Nucleo.cerrar(x));
+                return;
+            }
+            h = x;
+            cargar(json);
+            pantallaLista();
+        });
+    }
+
+    private void cargar(String json) {
+        cuentas = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(json);
+            for (int i = 0; i < a.length(); i++) cuentas.add(a.getJSONObject(i));
+        } catch (Exception ignorada) {
+            // el núcleo siempre entrega JSON válido
+        }
+    }
+
+    private void pantallaLista() {
+        FrameLayout raiz = new FrameLayout(this);
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setPadding(px(16), px(12), px(16), 0);
+        raiz.addView(p, new FrameLayout.LayoutParams(-1, -1));
+
+        // Barra de arriba
+        LinearLayout barra = fila();
+        TextView t = titulo("Bóveda");
+        barra.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        Button menu = botonChico("⋮");
+        menu.setOnClickListener(v -> menu());
+        Button candado = botonChico("🔒");
+        candado.setOnClickListener(v -> bloquear());
+        barra.addView(candado);
+        barra.addView(menu);
+        p.addView(barra);
+
+        // Buscador
+        final EditText buscar = campo("Buscar", false);
+        buscar.setText(busqueda);
+        p.addView(buscar);
+
+        // Categorías
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        final LinearLayout chips = fila();
+        hs.addView(chips);
+        p.addView(hs);
+
+        // Cuentas
+        ScrollView sv = new ScrollView(this);
+        final LinearLayout lista = new LinearLayout(this);
+        lista.setOrientation(LinearLayout.VERTICAL);
+        lista.setPadding(0, px(8), 0, px(96));
+        sv.addView(lista);
+        p.addView(sv, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        final Runnable refrescar = () -> {
+            dibujarChips(chips, lista);
+            dibujarLista(lista);
+        };
+        buscar.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(Editable s) {
+                busqueda = s.toString();
+                dibujarLista(lista);
+            }
+        });
+        refrescar.run();
+
+        // Botón +
+        Button mas = boton("+", ACENTO);
+        mas.setTextSize(28);
+        mas.setPadding(0, 0, 0, px(4));
+        mas.setBackground(redondo(ACENTO, 32));
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px(64), px(64), Gravity.BOTTOM | Gravity.END);
+        lp.setMargins(0, 0, px(20), px(24));
+        mas.setOnClickListener(v -> pantallaEditar(null));
+        raiz.addView(mas, lp);
+
+        atras = null;
+        mostrar(raiz);
+    }
+
+    private void dibujarChips(LinearLayout chips, LinearLayout lista) {
+        chips.removeAllViews();
+        TreeMap<String, String> cats = new TreeMap<>();
+        for (JSONObject c : cuentas) {
+            String k = c.optString("categoria");
+            if (!k.isEmpty()) cats.put(k.toLowerCase(Locale.ROOT), k);
+        }
+        if (cats.isEmpty()) return;
+        List<String> todas = new ArrayList<>();
+        todas.add(null);
+        todas.addAll(cats.values());
+        for (final String k : todas) {
+            boolean elegida = k == null ? categoria == null : k.equalsIgnoreCase(categoria == null ? "" : categoria);
+            TextView chip = texto(k == null ? "Todas" : k, elegida ? Color.WHITE : TEXTO, 14);
+            chip.setPadding(px(14), px(7), px(14), px(7));
+            chip.setBackground(redondo(elegida ? ACENTO : TARJETA, 16));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMargins(0, px(4), px(8), px(4));
+            chip.setOnClickListener(v -> {
+                categoria = k;
+                dibujarChips(chips, lista);
+                dibujarLista(lista);
+            });
+            chips.addView(chip, lp);
+        }
+    }
+
+    private void dibujarLista(LinearLayout lista) {
+        lista.removeAllViews();
+        if (cuentas.isEmpty()) {
+            lista.addView(texto("Todavía no hay cuentas.\nToca + para agregar la primera.", TENUE, 15));
+            return;
+        }
+        String q = busqueda.trim().toLowerCase(Locale.ROOT);
+        int n = 0;
+        for (final JSONObject c : cuentas) {
+            String nombre = c.optString("nombre"), cat = c.optString("categoria");
+            if (categoria != null && !cat.equalsIgnoreCase(categoria)) continue;
+            if (!q.isEmpty() && !nombre.toLowerCase(Locale.ROOT).contains(q)
+                    && !c.optString("usuario").toLowerCase(Locale.ROOT).contains(q)) continue;
+            n++;
+            LinearLayout f = fila();
+            f.setPadding(px(14), px(12), px(14), px(12));
+            f.setBackground(redondo(TARJETA, 12));
+            LinearLayout textos = new LinearLayout(this);
+            textos.setOrientation(LinearLayout.VERTICAL);
+            TextView tn = texto(nombre, TEXTO, 17);
+            tn.setTypeface(Typeface.DEFAULT_BOLD);
+            textos.addView(tn);
+            String u = c.optString("usuario");
+            if (!u.isEmpty()) textos.addView(texto(u, TENUE, 14));
+            f.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+            if (!cat.isEmpty()) {
+                TextView tc = texto(cat, TENUE, 12);
+                tc.setPadding(px(8), px(3), px(8), px(3));
+                tc.setBackground(redondo(BORDE, 10));
+                f.addView(tc);
+            }
+            f.setOnClickListener(v -> pantallaDetalle(nombre));
+            f.setOnLongClickListener(v -> {
+                copiarContrasena(nombre);
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.setMargins(0, 0, 0, px(8));
+            lista.addView(f, lp);
+        }
+        if (n == 0) lista.addView(texto("Ninguna coincide.", TENUE, 15));
+        else lista.addView(texto("Mantén presionada una cuenta para copiar su contraseña.", TENUE, 12));
+    }
+
+    private JSONObject cuenta(String nombre) {
+        for (JSONObject c : cuentas) if (c.optString("nombre").equalsIgnoreCase(nombre)) return c;
+        return null;
+    }
+
+    private void pantallaDetalle(final String nombre) {
+        final JSONObject c = cuenta(nombre);
+        if (c == null) {
+            pantallaLista();
+            return;
+        }
+        LinearLayout p = columna();
+        p.addView(barraVolver(c.optString("nombre"), this::pantallaLista));
+
+        String cat = c.optString("categoria");
+        if (!cat.isEmpty()) p.addView(dato("Categoría", cat, null));
+
+        final String usuario = c.optString("usuario");
+        if (!usuario.isEmpty()) {
+            p.addView(dato("Usuario", usuario, botonChico("Copiar", v -> copiar(usuario, false))));
+        }
+
+        // Contraseña: oculta; se pide al núcleo solo si la quieres ver.
+        LinearLayout fc = fila();
+        final TextView valor = texto("••••••••••", TEXTO, 18);
+        valor.setTypeface(Typeface.MONOSPACE);
+        valor.setTextIsSelectable(false);
+        fc.addView(valor, new LinearLayout.LayoutParams(0, -2, 1));
+        final Button ojo = botonChico("👁");
+        ojo.setOnClickListener(v -> {
+            if (!"👁".equals(ojo.getText().toString())) {
+                valor.setText("••••••••••");
+                ojo.setText("👁");
+                return;
+            }
+            final long x = h;
+            hilo.execute(() -> {
+                try {
+                    final String clave = Nucleo.contrasena(x, nombre);
+                    ui.post(() -> {
+                        if (h != x) return;
+                        valor.setText(clave);
+                        ojo.setText("🙈");
+                    });
+                } catch (Exception e) {
+                    avisar(e.getMessage());
+                }
+            });
+        });
+        fc.addView(ojo);
+        fc.addView(botonChico("Copiar", v -> copiarContrasena(nombre)));
+        p.addView(etiqueta("Contraseña"));
+        p.addView(tarjeta(fc));
+
+        String notas = c.optString("notas");
+        if (!notas.isEmpty()) p.addView(dato("Notas", notas, null));
+
+        p.addView(texto("Modificada: " + new SimpleDateFormat("d/M/yyyy HH:mm", Locale.getDefault())
+                .format(new Date(c.optLong("modificada") * 1000)), TENUE, 13));
+
+        LinearLayout acciones = fila();
+        acciones.setPadding(0, px(16), 0, 0);
+        Button editar = boton("Editar", ACENTO);
+        editar.setOnClickListener(v -> pantallaEditar(c));
+        Button borrar = boton("Borrar", PELIGRO);
+        borrar.setOnClickListener(v -> confirmarBorrar(nombre));
+        LinearLayout.LayoutParams mitad = new LinearLayout.LayoutParams(0, -2, 1);
+        mitad.setMargins(0, 0, px(8), 0);
+        acciones.addView(editar, mitad);
+        acciones.addView(borrar, new LinearLayout.LayoutParams(0, -2, 1));
+        p.addView(acciones);
+
+        atras = this::pantallaLista;
+        mostrar(scroll(p));
+    }
+
+    private void confirmarBorrar(final String nombre) {
+        new AlertDialog.Builder(this)
+                .setTitle("¿Borrar «" + nombre + "»?")
+                .setMessage("No se puede deshacer.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Borrar", (d, w) -> {
+                    final long x = h;
+                    hilo.execute(() -> {
+                        try {
+                            Nucleo.eliminar(x, nombre);
+                            final String json = Nucleo.lista(x);
+                            ui.post(() -> {
+                                if (h != x) return;
+                                cargar(json);
+                                pantallaLista();
+                                avisar("Borrada «" + nombre + "».");
+                            });
+                        } catch (Exception e) {
+                            avisar(e.getMessage());
+                        }
+                    });
+                })
+                .show();
+    }
+
+    /** c == null: cuenta nueva. */
+    private void pantallaEditar(final JSONObject c) {
+        final boolean nueva = c == null;
+        final String anterior = nueva ? "" : c.optString("nombre");
+        LinearLayout p = columna();
+        final Runnable volver = nueva ? this::pantallaLista : () -> pantallaDetalle(anterior);
+        p.addView(barraVolver(nueva ? "Cuenta nueva" : "Editar", volver));
+
+        p.addView(etiqueta("Nombre (ej.: LoL, Banco Unión)"));
+        final EditText nombre = campo("Nombre", false);
+        p.addView(nombre);
+
+        p.addView(etiqueta("Categoría"));
+        final AutoCompleteTextView cat = new AutoCompleteTextView(this);
+        estiloCampo(cat, "Categoría (opcional)");
+        cat.setThreshold(0);
+        cat.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_dropdown_item_1line, sugerenciasCategoria()));
+        cat.setOnFocusChangeListener((v, foco) -> {
+            if (foco) cat.showDropDown();
+        });
+        cat.setOnClickListener(v -> cat.showDropDown());
+        p.addView(cat);
+
+        p.addView(etiqueta("Usuario o correo"));
+        final EditText usuario = campo("Usuario", false);
+        p.addView(usuario);
+
+        p.addView(etiqueta("Contraseña"));
+        final EditText clave = campo("Contraseña", false);
+        clave.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        clave.setTypeface(Typeface.MONOSPACE);
+        p.addView(clave);
+
+        // Generador
+        LinearLayout gen = new LinearLayout(this);
+        gen.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout f1 = fila();
+        f1.addView(texto("Largo", TENUE, 14));
+        final EditText largo = campo("20", false);
+        largo.setInputType(InputType.TYPE_CLASS_NUMBER);
+        largo.setText("20");
+        LinearLayout.LayoutParams lpl = new LinearLayout.LayoutParams(px(72), -2);
+        lpl.setMargins(px(8), 0, px(8), 0);
+        f1.addView(largo, lpl);
+        final CheckBox min = check("a-z"), may = check("A-Z"), num = check("0-9"), sim = check("#$%");
+        LinearLayout f2 = fila();
+        f2.addView(min);
+        f2.addView(may);
+        f2.addView(num);
+        f2.addView(sim);
+        LinearLayout f3 = fila();
+        Button generar = boton("Generar", ACENTO);
+        Button pin = boton("PIN de 4", BORDE);
+        LinearLayout.LayoutParams mitad = new LinearLayout.LayoutParams(0, -2, 1);
+        mitad.setMargins(0, 0, px(8), 0);
+        f3.addView(generar, mitad);
+        f3.addView(pin, new LinearLayout.LayoutParams(0, -2, 1));
+        gen.addView(f1);
+        gen.addView(f2);
+        gen.addView(f3);
+        p.addView(tarjeta(gen));
+        generar.setOnClickListener(v -> {
+            int n;
+            try {
+                n = Integer.parseInt(largo.getText().toString().trim());
+            } catch (NumberFormatException e) {
+                n = 20;
+            }
+            try {
+                clave.setText(Nucleo.generar(n, min.isChecked(), may.isChecked(), num.isChecked(), sim.isChecked()));
+            } catch (Exception e) {
+                avisar(e.getMessage());
+            }
+        });
+        pin.setOnClickListener(v -> {
+            largo.setText("4");
+            min.setChecked(false);
+            may.setChecked(false);
+            num.setChecked(true);
+            sim.setChecked(false);
+            clave.setText(Nucleo.generar(4, false, false, true, false));
+        });
+
+        p.addView(etiqueta("Notas"));
+        final EditText notas = campo("Notas (opcional)", false);
+        notas.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        notas.setMinLines(2);
+        notas.setGravity(Gravity.TOP | Gravity.START);
+        p.addView(notas);
+
+        final TextView error = texto("", PELIGRO, 14);
+        p.addView(error);
+        final Button guardar = boton("Guardar", BIEN);
+        p.addView(guardar);
+
+        if (!nueva) {
+            nombre.setText(anterior);
+            cat.setText(c.optString("categoria"));
+            usuario.setText(c.optString("usuario"));
+            notas.setText(c.optString("notas"));
+            final long x = h;
+            hilo.execute(() -> {
+                try {
+                    final String actual = Nucleo.contrasena(x, anterior);
+                    ui.post(() -> {
+                        if (h == x) clave.setText(actual);
+                    });
+                } catch (Exception e) {
+                    avisar(e.getMessage());
+                }
+            });
+        }
+
+        guardar.setOnClickListener(v -> {
+            final String n = nombre.getText().toString().trim();
+            if (n.isEmpty()) {
+                error.setText("Ponle un nombre.");
+                return;
+            }
+            final String u = usuario.getText().toString(), k = clave.getText().toString(),
+                    no = notas.getText().toString(), ca = cat.getText().toString();
+            guardar.setEnabled(false);
+            final long x = h;
+            hilo.execute(() -> {
+                try {
+                    Nucleo.guardar(x, anterior, n, u, k, no, ca);
+                    final String json = Nucleo.lista(x);
+                    ui.post(() -> {
+                        if (h != x) return;
+                        cargar(json);
+                        pantallaDetalle(n);
+                        avisar("Guardada.");
+                    });
+                } catch (Exception e) {
+                    ui.post(() -> {
+                        error.setText(e.getMessage());
+                        guardar.setEnabled(true);
+                    });
+                }
+            });
+        });
+
+        atras = volver;
+        mostrar(scroll(p));
+        if (nueva) teclado(nombre);
+    }
+
+    private List<String> sugerenciasCategoria() {
+        TreeMap<String, String> m = new TreeMap<>();
+        for (String s : CATEGORIAS_BASE) m.put(s.toLowerCase(Locale.ROOT), s);
+        for (JSONObject c : cuentas) {
+            String k = c.optString("categoria");
+            if (!k.isEmpty()) m.put(k.toLowerCase(Locale.ROOT), k);
+        }
+        return new ArrayList<>(m.values());
+    }
+
+    private void menu() {
+        String[] opciones = {"Guardar un respaldo", "Cambiar contraseña maestra"};
+        new AlertDialog.Builder(this).setItems(opciones, (d, i) -> {
+            if (i == 0) elegirRespaldo();
+            else pantallaCambiarMaestra();
+        }).show();
+    }
+
+    private void pantallaCambiarMaestra() {
+        LinearLayout p = columna();
+        p.addView(barraVolver("Contraseña maestra", this::pantallaLista));
+        final EditText m1 = campo("Nueva contraseña maestra", true);
+        final EditText m2 = campo("Repítela", true);
+        p.addView(m1);
+        p.addView(m2);
+        p.addView(caja("Tus respaldos viejos se siguen abriendo con la contraseña vieja. Después de cambiarla, guarda un respaldo nuevo.", TENUE));
+        final TextView error = texto("", PELIGRO, 14);
+        p.addView(error);
+        final Button cambiar = boton("Cambiar", ACENTO);
+        p.addView(cambiar);
+        cambiar.setOnClickListener(v -> {
+            final byte[] a = bytes(m1), b2 = bytes(m2);
+            boolean iguales = Arrays.equals(a, b2);
+            Arrays.fill(b2, (byte) 0);
+            if (!iguales) {
+                Arrays.fill(a, (byte) 0);
+                error.setText("Las dos contraseñas no coinciden.");
+                return;
+            }
+            cambiar.setEnabled(false);
+            error.setTextColor(TENUE);
+            error.setText("Cambiando…");
+            final long x = h;
+            hilo.execute(() -> {
+                try {
+                    Nucleo.cambiarMaestra(x, a);
+                    ui.post(() -> {
+                        if (h != x) return;
+                        pantallaLista();
+                        avisar("Contraseña maestra cambiada. Guarda un respaldo nuevo.");
+                    });
+                } catch (Exception e) {
+                    ui.post(() -> {
+                        error.setTextColor(PELIGRO);
+                        error.setText(e.getMessage());
+                        cambiar.setEnabled(true);
+                    });
+                } finally {
+                    Arrays.fill(a, (byte) 0);
+                }
+            });
+        });
+        atras = this::pantallaLista;
+        mostrar(scroll(p));
+        teclado(m1);
+    }
+
+    // ================= portapapeles =================
+
+    private void copiarContrasena(final String nombre) {
+        final long x = h;
+        hilo.execute(() -> {
+            try {
+                final String clave = Nucleo.contrasena(x, nombre);
+                ui.post(() -> {
+                    if (h == x) copiar(clave, true);
+                });
+            } catch (Exception e) {
+                avisar(e.getMessage());
+            }
+        });
+    }
+
+    private void copiar(String texto, boolean secreto) {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        ClipData clip = ClipData.newPlainText(secreto ? "Contraseña" : "Usuario", texto);
+        if (secreto && Build.VERSION.SDK_INT >= 33) {
+            // Android 13+: el aviso del sistema muestra •••• en vez de la contraseña.
+            PersistableBundle extras = new PersistableBundle();
+            extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+            clip.getDescription().setExtras(extras);
+        }
+        cm.setPrimaryClip(clip);
+        if (secreto) {
+            ui.removeCallbacks(limpiarPortapapeles);
+            ui.postDelayed(limpiarPortapapeles, SEGUNDOS_PORTAPAPELES * 1000L);
+            avisar("Contraseña copiada. Se borra en " + SEGUNDOS_PORTAPAPELES + " s.");
+        } else {
+            avisar("Usuario copiado.");
+        }
+    }
+
+    private void limpiarPortapapeles() {
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        try {
+            cm.clearPrimaryClip();
+        } catch (Exception ignorada) {
+            // si el sistema no deja, al menos no quedó nada nuestro a la vista
+        }
+    }
+
+    // ================= respaldos =================
+
+    private void elegirRespaldo() {
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/octet-stream");
+        i.putExtra(Intent.EXTRA_TITLE, "respaldo-" + new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date()) + ".boveda");
+        eligiendoArchivo = true;
+        startActivityForResult(i, RESPALDAR);
+    }
+
+    private void elegirRestaurar() {
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("*/*");
+        eligiendoArchivo = true;
+        startActivityForResult(i, RESTAURAR);
+    }
+
+    @Override
+    protected void onActivityResult(int pedido, int resultado, Intent datos) {
+        super.onActivityResult(pedido, resultado, datos);
+        eligiendoArchivo = false;
+        if (resultado != RESULT_OK || datos == null || datos.getData() == null) return;
+        final Uri uri = datos.getData();
+        if (pedido == RESPALDAR) guardarRespaldo(uri);
+        else if (pedido == RESTAURAR) leerRespaldo(uri);
+    }
+
+    /** El respaldo es una copia exacta del archivo: va cifrado, igual que en el celular. */
+    private void guardarRespaldo(final Uri uri) {
+        hilo.execute(() -> {
+            try (InputStream in = new FileInputStream(archivo);
+                 OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                copiarFlujo(in, out);
+                avisar("Respaldo guardado. Se abre con tu contraseña maestra actual.");
+            } catch (Exception e) {
+                avisar("No se pudo guardar el respaldo: " + e.getMessage());
+            }
+        });
+    }
+
+    private void leerRespaldo(final Uri uri) {
+        final byte[] datos;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            ByteArrayOutputStream b = new ByteArrayOutputStream();
+            copiarFlujo(in, b);
+            datos = b.toByteArray();
+        } catch (Exception e) {
+            avisar("No se pudo leer el archivo: " + e.getMessage());
+            return;
+        }
+        byte[] magia = "BOVEDA".getBytes(StandardCharsets.US_ASCII);
+        if (datos.length < 47 || !Arrays.equals(Arrays.copyOf(datos, 6), magia)) {
+            avisar("Ese archivo no es un respaldo de Bóveda.");
+            return;
+        }
+        if (!archivo.exists()) {
+            restaurar(datos);
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("¿Reemplazar la bóveda?")
+                .setMessage("La bóveda de este celular se cambia por la del respaldo. Lo que no esté en el respaldo se pierde.")
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Reemplazar", (d, w) -> restaurar(datos))
+                .show();
+    }
+
+    private void restaurar(byte[] datos) {
+        bloquear();
+        File tmp = new File(archivo.getPath() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(datos);
+            out.getFD().sync();
+        } catch (Exception e) {
+            avisar("No se pudo restaurar: " + e.getMessage());
+            return;
+        }
+        if (!tmp.renameTo(archivo)) {
+            avisar("No se pudo restaurar.");
+            return;
+        }
+        pantallaDesbloquear("✓ Respaldo restaurado. Ábrelo con la contraseña maestra de ese respaldo.");
+    }
+
+    private static void copiarFlujo(InputStream in, OutputStream out) throws java.io.IOException {
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+    }
+
+    // ================= ayudantes =================
+
+    /**
+     * Saca el texto del campo como bytes UTF-8 sin crear un String (que Java no deja borrar),
+     * y vacía el campo. Quien llama llena el arreglo de ceros al terminar.
+     */
+    private static byte[] bytes(EditText campo) {
+        Editable e = campo.getText();
+        char[] c = new char[e.length()];
+        e.getChars(0, c.length, c, 0);
+        e.clear();
+        ByteBuffer bb = StandardCharsets.UTF_8.encode(CharBuffer.wrap(c));
+        byte[] r = Arrays.copyOfRange(bb.array(), bb.position(), bb.limit());
+        Arrays.fill(c, '\0');
+        Arrays.fill(bb.array(), (byte) 0);
+        return r;
+    }
+
+    private void avisar(final String m) {
+        ui.post(() -> Toast.makeText(this, m, Toast.LENGTH_LONG).show());
+    }
+
+    private void mostrar(View v) {
+        v.setBackgroundColor(FONDO);
+        setContentView(v);
+    }
+
+    private void teclado(final EditText e) {
+        e.requestFocus();
+        e.postDelayed(() -> {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            imm.showSoftInput(e, InputMethodManager.SHOW_IMPLICIT);
+        }, 200);
+    }
+
+    private int px(int v) {
+        return Math.round(v * dp);
+    }
+
+    private GradientDrawable redondo(int color, int radio) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(px(radio));
+        return g;
+    }
+
+    private LinearLayout columna() {
+        LinearLayout p = new LinearLayout(this);
+        p.setOrientation(LinearLayout.VERTICAL);
+        p.setPadding(px(20), px(12), px(20), px(32));
+        return p;
+    }
+
+    private LinearLayout columnaCentrada() {
+        LinearLayout p = columna();
+        p.setGravity(Gravity.CENTER_HORIZONTAL);
+        p.setPadding(px(28), px(72), px(28), px(32));
+        return p;
+    }
+
+    private LinearLayout fila() {
+        LinearLayout f = new LinearLayout(this);
+        f.setOrientation(LinearLayout.HORIZONTAL);
+        f.setGravity(Gravity.CENTER_VERTICAL);
+        return f;
+    }
+
+    private ScrollView scroll(View contenido) {
+        ScrollView s = new ScrollView(this);
+        s.setFillViewport(true);
+        s.addView(contenido);
+        return s;
+    }
+
+    private TextView texto(String s, int color, int sp) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextColor(color);
+        t.setTextSize(sp);
+        t.setPadding(0, px(4), 0, px(4));
+        return t;
+    }
+
+    private TextView titulo(String s) {
+        TextView t = texto(s, TEXTO, 26);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(0, px(8), 0, px(12));
+        return t;
+    }
+
+    private TextView etiqueta(String s) {
+        TextView t = texto(s, TENUE, 13);
+        t.setPadding(0, px(12), 0, px(2));
+        return t;
+    }
+
+    private View caja(String s, int color) {
+        TextView t = texto(s, color, 14);
+        t.setPadding(px(14), px(12), px(14), px(12));
+        GradientDrawable g = redondo(TARJETA, 10);
+        g.setStroke(px(1), color);
+        t.setBackground(g);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, px(12), 0, px(4));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private LinearLayout tarjeta(View contenido) {
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.setPadding(px(14), px(10), px(14), px(10));
+        t.setBackground(redondo(TARJETA, 12));
+        t.addView(contenido);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, px(4), 0, px(4));
+        t.setLayoutParams(lp);
+        return t;
+    }
+
+    private View dato(String etiqueta, String valor, View accion) {
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.addView(etiqueta(etiqueta));
+        LinearLayout f = fila();
+        TextView t = texto(valor, TEXTO, 17);
+        t.setTextIsSelectable(false);
+        f.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        if (accion != null) f.addView(accion);
+        v.addView(tarjeta(f));
+        return v;
+    }
+
+    private View barraVolver(String titulo, final Runnable volver) {
+        LinearLayout f = fila();
+        Button b = botonChico("←", v -> volver.run());
+        b.setTextSize(22);
+        f.addView(b);
+        TextView t = titulo(titulo);
+        t.setPadding(px(8), px(8), 0, px(8));
+        f.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        return f;
+    }
+
+    private void estiloCampo(EditText e, String pista) {
+        e.setHint(pista);
+        e.setHintTextColor(TENUE);
+        e.setTextColor(TEXTO);
+        e.setTextSize(17);
+        e.setSingleLine(true);
+        e.setPadding(px(14), px(12), px(14), px(12));
+        GradientDrawable g = redondo(TARJETA, 10);
+        g.setStroke(px(1), BORDE);
+        e.setBackground(g);
+        // El teclado no guarda lo que escribes para sugerirlo después.
+        e.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, px(4), 0, px(4));
+        e.setLayoutParams(lp);
+    }
+
+    private EditText campo(String pista, boolean oculto) {
+        EditText e = new EditText(this);
+        estiloCampo(e, pista);
+        e.setInputType(oculto
+                ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        if (oculto) e.setTypeface(Typeface.DEFAULT);
+        return e;
+    }
+
+    private Button boton(String s, int color) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(16);
+        b.setBackground(redondo(color, 10));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, px(50));
+        lp.setMargins(0, px(10), 0, px(4));
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private Button botonChico(String s) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(TEXTO);
+        b.setTextSize(16);
+        b.setBackground(redondo(0x00000000, 8));
+        b.setMinWidth(px(44));
+        b.setMinimumWidth(px(44));
+        b.setPadding(px(10), 0, px(10), 0);
+        return b;
+    }
+
+    private Button botonChico(String s, View.OnClickListener al) {
+        Button b = botonChico(s);
+        b.setOnClickListener(al);
+        return b;
+    }
+
+    private TextView enlace(String s, View.OnClickListener al) {
+        TextView t = texto(s, ACENTO, 15);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, px(18), 0, px(8));
+        t.setOnClickListener(al);
+        return t;
+    }
+
+    private CheckBox check(String s) {
+        CheckBox c = new CheckBox(this);
+        c.setText(s);
+        c.setTextColor(TEXTO);
+        c.setChecked(true);
+        c.setPadding(0, 0, px(8), 0);
+        return c;
+    }
+}

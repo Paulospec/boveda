@@ -1,3 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["nucleo"]
+members = ["nucleo", "android"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+# Si algo falla de forma inesperada, la app se cierra en vez de seguir en un estado raro.
+panic = "abort"

@@ -1,0 +1,40 @@
+package app.boveda;
+
+/**
+ * El núcleo en Rust (libboveda.so). Aquí no hay nada de cifrado: todo eso vive en Rust.
+ *
+ * Los métodos son "synchronized" para que nunca dos hilos toquen la bóveda a la vez.
+ * Si algo falla lanzan IllegalStateException con el mensaje listo para mostrar.
+ */
+final class Nucleo {
+    static {
+        System.loadLibrary("boveda");
+    }
+
+    private Nucleo() {}
+
+    /** Crea la bóveda. La maestra va en UTF-8; quien llama la llena de ceros después. */
+    static synchronized native long crear(String ruta, byte[] maestra);
+
+    static synchronized native long abrir(String ruta, byte[] maestra);
+
+    /** Borra la llave y las contraseñas de la memoria. */
+    static synchronized native void cerrar(long h);
+
+    /** JSON con nombre, usuario, notas, categoria y modificada de cada cuenta (sin contraseñas). */
+    static synchronized native String lista(long h);
+
+    static synchronized native String contrasena(long h, String nombre);
+
+    /** anterior vacío = cuenta nueva; si no, reemplaza a la que se llamaba así. */
+    static synchronized native void guardar(long h, String anterior, String nombre, String usuario,
+            String contrasena, String notas, String categoria);
+
+    static synchronized native void eliminar(long h, String nombre);
+
+    static synchronized native void cambiarMaestra(long h, byte[] nueva);
+
+    /** No toca la bóveda, así que no espera a los demás. */
+    static native String generar(int largo, boolean minusculas, boolean mayusculas,
+            boolean numeros, boolean simbolos);
+}

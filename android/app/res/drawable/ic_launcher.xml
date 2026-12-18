@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícono: un candado blanco sobre un círculo azul. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#2F6FED" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="7"
+        android:fillColor="#00000000"
+        android:pathData="M39,50 L39,40 A15,15 0,0 1,69 40 L69,50" />
+    <path android:fillColor="#FFFFFF" android:pathData="M31,48h46a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4h-46a4,4 0,0 1,-4 -4v-26a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#2F6FED" android:pathData="M54,58a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z M51.5,64h5v9h-5z" />
+</vector>

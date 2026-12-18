@@ -11,14 +11,22 @@ const SIMBOLOS: &[u8] = b"!@#$%^&*()-_=+[]{};:,.?/";
 #[derive(Debug, Clone, Copy)]
 pub struct Opciones {
     pub largo: usize,
+    pub minusculas: bool,
     pub mayusculas: bool,
     pub numeros: bool,
     pub simbolos: bool,
 }
 
+impl Opciones {
+    /// Solo números, como el PIN de una tarjeta.
+    pub fn pin(largo: usize) -> Opciones {
+        Opciones { largo, minusculas: false, mayusculas: false, numeros: true, simbolos: false }
+    }
+}
+
 impl Default for Opciones {
     fn default() -> Self {
-        Opciones { largo: 20, mayusculas: true, numeros: true, simbolos: true }
+        Opciones { largo: 20, minusculas: true, mayusculas: true, numeros: true, simbolos: true }
     }
 }
 
@@ -40,7 +48,10 @@ fn indice(n: usize) -> Result<usize, Error> {
 
 /// Genera una contraseña con al menos un carácter de cada grupo elegido.
 pub fn generar(op: Opciones) -> Result<String, Error> {
-    let mut grupos: Vec<&[u8]> = vec![MINUSCULAS];
+    let mut grupos: Vec<&[u8]> = Vec::new();
+    if op.minusculas {
+        grupos.push(MINUSCULAS);
+    }
     if op.mayusculas {
         grupos.push(MAYUSCULAS);
     }
@@ -50,7 +61,10 @@ pub fn generar(op: Opciones) -> Result<String, Error> {
     if op.simbolos {
         grupos.push(SIMBOLOS);
     }
-    if op.largo < grupos.len() || op.largo > 256 {
+    if grupos.is_empty() {
+        return Err(Error::SinCaracteres);
+    }
+    if op.largo < grupos.len().max(4) || op.largo > 256 {
         return Err(Error::LargoInvalido);
     }
     let todos: Vec<u8> = grupos.concat();
@@ -101,6 +115,22 @@ mod pruebas {
 
     #[test]
     fn largo_imposible() {
-        assert!(generar(Opciones { largo: 2, ..Default::default() }).is_err());
+        assert!(generar(Opciones { largo: 3, ..Default::default() }).is_err());
+        assert!(generar(Opciones { largo: 257, ..Default::default() }).is_err());
+    }
+
+    #[test]
+    fn pin() {
+        for _ in 0..100 {
+            let p = generar(Opciones::pin(4)).unwrap();
+            assert_eq!(p.len(), 4);
+            assert!(p.bytes().all(|b| b.is_ascii_digit()));
+        }
+    }
+
+    #[test]
+    fn sin_ningun_grupo() {
+        let op = Opciones { minusculas: false, mayusculas: false, numeros: false, simbolos: false, largo: 10 };
+        assert!(matches!(generar(op), Err(Error::SinCaracteres)));
     }
 }

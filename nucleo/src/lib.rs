@@ -28,8 +28,10 @@ pub enum Error {
     NombreRepetido(String),
     #[error("no hay ninguna entrada llamada «{0}»")]
     NoEncontrada(String),
-    #[error("largo de contraseña inválido")]
+    #[error("el largo debe estar entre 4 y 256")]
     LargoInvalido,
+    #[error("elige al menos un tipo de carácter")]
+    SinCaracteres,
     #[error("no se pudo cifrar")]
     Cifrado,
     #[error("el sistema no entregó números al azar")]
