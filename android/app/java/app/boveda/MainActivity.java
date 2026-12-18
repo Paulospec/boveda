@@ -525,7 +525,7 @@ public class MainActivity extends Activity {
         v.setGravity(Gravity.CENTER_HORIZONTAL);
         v.setPadding(px(24), px(56), px(24), px(24));
         ImageView i = new ImageView(this);
-        i.setImageDrawable(new Icono(Icono.ESCUDO, BORDE));
+        i.setImageDrawable(new Icono(Icono.BOVEDA, BORDE));
         v.addView(i, new LinearLayout.LayoutParams(px(64), px(64)));
         TextView t = texto(titulo, TEXTO, 17);
         t.setTypeface(MEDIA);
@@ -1442,14 +1442,15 @@ public class MainActivity extends Activity {
         return a;
     }
 
-    /** El logo de las pantallas de entrada: un escudo dentro de un círculo. */
+    /** El logo de las pantallas de entrada: la puerta de una bóveda, blanca sobre un círculo azul marino como el ícono. */
     private View logo() {
         ImageView l = new ImageView(this);
-        l.setImageDrawable(new Icono(Icono.ESCUDO, ACENTO));
-        l.setPadding(px(22), px(22), px(22), px(22));
+        l.setImageDrawable(new Icono(Icono.BOVEDA, Color.WHITE));
+        l.setPadding(px(20), px(20), px(20), px(20));
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor((ACENTO & 0x00FFFFFF) | 0x24000000);
+        g.setColors(new int[]{0xFF2B4C9B, 0xFF0F1F4F});   // azul marino, igual que el ícono
+        g.setOrientation(GradientDrawable.Orientation.TL_BR);
         l.setBackground(g);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(88), px(88));
         lp.gravity = Gravity.CENTER_HORIZONTAL;

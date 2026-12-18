@@ -15,7 +15,7 @@ import android.graphics.drawable.Drawable;
 public class Icono extends Drawable {
     public static final String CANDADO = "candado", OJO = "ojo", OJO_NO = "ojo_no", COPIAR = "copiar",
             BUSCAR = "buscar", MAS = "mas", ATRAS = "atras", MENU = "menu", HUELLA = "huella",
-            LAPIZ = "lapiz", BASURA = "basura", ESCUDO = "escudo";
+            LAPIZ = "lapiz", BASURA = "basura", BOVEDA = "boveda";
 
     private final String nombre;
     private final Paint linea = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -49,24 +49,15 @@ public class Icono extends Drawable {
                 c.drawPath(p, linea);
                 c.drawCircle(12, 16, 1.4f, relleno);
                 break;
-            case ESCUDO:
-                p.moveTo(12, 2.5f);
-                p.lineTo(20, 5.5f);
-                p.lineTo(20, 11);
-                p.cubicTo(20, 16, 16.5f, 19.5f, 12, 21.5f);
-                p.cubicTo(7.5f, 19.5f, 4, 16, 4, 11);
-                p.lineTo(4, 5.5f);
-                p.close();
-                c.drawPath(p, linea);
-                c.drawRoundRect(new RectF(9, 11, 15, 16), 1, 1, relleno);
-                Path arco = new Path();
-                arco.moveTo(10.2f, 11);
-                arco.lineTo(10.2f, 9.6f);
-                arco.arcTo(new RectF(10.2f, 7.8f, 13.8f, 11.4f), 180, 180);
-                arco.lineTo(13.8f, 11);
-                Paint fina = new Paint(linea);
-                fina.setStrokeWidth(1.4f);
-                c.drawPath(arco, fina);
+            case BOVEDA:
+                // Puerta de bóveda: marco, bisagras a la izquierda y la rueda para abrirla.
+                c.drawRoundRect(new RectF(4.5f, 3.5f, 21, 20.5f), 3, 3, linea);
+                c.drawLine(2.5f, 7.5f, 2.5f, 9.5f, linea);
+                c.drawLine(2.5f, 14.5f, 2.5f, 16.5f, linea);
+                c.drawCircle(13, 12, 4.8f, linea);
+                c.drawLine(9.9f, 8.9f, 16.1f, 15.1f, linea);
+                c.drawLine(9.9f, 15.1f, 16.1f, 8.9f, linea);
+                c.drawCircle(13, 12, 1.8f, relleno);
                 break;
             case OJO:
             case OJO_NO:

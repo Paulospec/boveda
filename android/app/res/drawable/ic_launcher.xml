@@ -1,16 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Ícono: un candado blanco sobre un círculo azul. -->
+<!-- Ícono: la puerta de una bóveda de banco (con su rueda y sus bisagras) sobre un círculo azul marino. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path android:fillColor="#2F6FED" android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z" />
+    <!-- fondo azul marino con degradado -->
+    <path android:pathData="M54,4a50,50 0,1 1,0 100a50,50 0,1 1,0 -100z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="18" android:startY="10"
+                android:endX="90" android:endY="98"
+                android:startColor="#2B4C9B"
+                android:endColor="#0F1F4F" />
+        </aapt:attr>
+    </path>
+    <!-- bisagras -->
+    <path android:fillColor="#C9D6F2" android:pathData="M24,36h8v10h-8a2,2 0,0 1,-2 -2v-6a2,2 0,0 1,2 -2z M24,62h8v10h-8a2,2 0,0 1,-2 -2v-6a2,2 0,0 1,2 -2z" />
+    <!-- puerta -->
+    <path android:fillColor="#FFFFFF" android:pathData="M39,27h34a9,9 0,0 1,9 9v36a9,9 0,0 1,-9 9h-34a9,9 0,0 1,-9 -9v-36a9,9 0,0 1,9 -9z" />
+    <!-- rueda: aro, rayos y centro -->
     <path
-        android:strokeColor="#FFFFFF"
-        android:strokeWidth="7"
+        android:strokeColor="#1A3170"
+        android:strokeWidth="4.5"
         android:fillColor="#00000000"
-        android:pathData="M39,50 L39,40 A15,15 0,0 1,69 40 L69,50" />
-    <path android:fillColor="#FFFFFF" android:pathData="M31,48h46a4,4 0,0 1,4 4v26a4,4 0,0 1,-4 4h-46a4,4 0,0 1,-4 -4v-26a4,4 0,0 1,4 -4z" />
-    <path android:fillColor="#2F6FED" android:pathData="M54,58a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z M51.5,64h5v9h-5z" />
+        android:pathData="M56,39a15,15 0,1 1,0 30a15,15 0,1 1,0 -30z" />
+    <path
+        android:strokeColor="#1A3170"
+        android:strokeWidth="4"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000"
+        android:pathData="M45.4,43.4L66.6,64.6 M45.4,64.6L66.6,43.4" />
+    <path android:fillColor="#1A3170" android:pathData="M56,48.5a5.5,5.5 0,1 1,0 11a5.5,5.5 0,1 1,0 -11z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M56,52a2,2 0,1 1,0 4a2,2 0,1 1,0 -4z" />
 </vector>
