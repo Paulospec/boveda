@@ -61,7 +61,8 @@ Este diseño ya resiste lo que se sabe de ellas:
 nucleo/     Rust — cifrado, formato del archivo, generador e importación de notas (con pruebas)
 android/
   src/      Rust — puente JNI: libboveda.so
-  app/      Java — pantallas, huella, portapapeles y respaldos (sin Gradle ni librerías)
+  app/      Java — pantallas, huella, portapapeles y respaldos (sin Gradle ni librerías);
+            los íconos se dibujan con líneas en Icono.java, sin imágenes
   armar.sh  compila Rust para arm64, Java y arma el APK firmado
 ```
 
@@ -76,6 +77,7 @@ rustup target add aarch64-linux-android
 cargo test                      # pruebas del núcleo
 bash android/armar.sh           # → android/build/Boveda.apk
 bash android/armar.sh instalar  # además lo instala por adb
+bash android/armar.sh prueba    # copia aparte con capturas permitidas, para revisar el diseño
 ```
 
 ## Pruebas

@@ -9,7 +9,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.text.TextUtils;
+import android.widget.ImageView;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -78,8 +84,12 @@ public class MainActivity extends Activity {
     private static final String[] CATEGORIAS_BASE = {"Banco", "Compras", "Correo", "Finanzas", "Juegos", "Programación", "Redes", "Universidad", "Trabajo"};
 
     // Colores
-    private static final int FONDO = 0xFF0F1420, TARJETA = 0xFF1A2232, BORDE = 0xFF2A3446,
-            TEXTO = 0xFFE8ECF4, TENUE = 0xFF8A93A6, ACENTO = 0xFF2F6FED, PELIGRO = 0xFFE5484D, BIEN = 0xFF30A46C;
+    private static final int FONDO = 0xFF0B1018, TARJETA = 0xFF151C28, BORDE = 0xFF263043,
+            TEXTO = 0xFFEDF1F7, TENUE = 0xFF8B95A8, ACENTO = 0xFF5B8CFF, PELIGRO = 0xFFF0575D, BIEN = 0xFF2FB277;
+    /** Colores para el círculo con la inicial de cada cuenta (se elige por el nombre). */
+    private static final Typeface MEDIA = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    private static final int[] AVATARES = {0xFF5B8CFF, 0xFF2FB277, 0xFFE58A3C, 0xFFB46CF0,
+            0xFFE0567A, 0xFF2BB5C4, 0xFFD4B13A, 0xFF7C8BA5};
 
     /** Todo lo que toca el núcleo corre aquí, en orden, fuera de la pantalla. */
     private final ExecutorService hilo = Executors.newSingleThreadExecutor();
@@ -109,7 +119,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        // La copia de prueba (app.boveda.prueba, con datos inventados) deja tomar capturas
+        // para revisar el diseño; la app real nunca.
+        if (!getPackageName().endsWith(".prueba")) {
+            getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        }
         getWindow().setStatusBarColor(FONDO);
         getWindow().setNavigationBarColor(FONDO);
         dp = getResources().getDisplayMetrics().density;
@@ -181,8 +195,12 @@ public class MainActivity extends Activity {
 
     private void pantallaCrear(String aviso) {
         LinearLayout p = columnaCentrada();
-        p.addView(titulo("Bóveda"));
-        p.addView(texto("Crea tu contraseña maestra (mínimo 8 caracteres). Es la única que vas a tener que recordar.", TENUE, 15));
+        p.addView(logo());
+        p.addView(tituloCentrado("Bóveda"));
+        TextView explica = texto("Crea tu contraseña maestra (mínimo 8 caracteres). Es la única que vas a tener que recordar.", TENUE, 15);
+        explica.setGravity(Gravity.CENTER);
+        explica.setPadding(0, 0, 0, px(12));
+        p.addView(explica);
         final EditText m1 = campo("Contraseña maestra", true);
         final EditText m2 = campo("Repítela", true);
         p.addView(m1);
@@ -223,20 +241,23 @@ public class MainActivity extends Activity {
 
     private void pantallaDesbloquear(String aviso) {
         LinearLayout p = columnaCentrada();
-        TextView candado = texto("🔒", TEXTO, 48);
-        candado.setGravity(Gravity.CENTER);
-        p.addView(candado);
-        p.addView(titulo("Bóveda"));
+        p.addView(logo());
+        p.addView(tituloCentrado("Bóveda"));
+        TextView lema = texto("Tus contraseñas, solo en este celular.", TENUE, 15);
+        lema.setGravity(Gravity.CENTER);
+        lema.setPadding(0, 0, 0, px(20));
+        p.addView(lema);
         final EditText m = campo("Contraseña maestra", true);
         m.setImeOptions(m.getImeOptions() | EditorInfo.IME_ACTION_DONE);
         p.addView(m);
         final boolean esError = aviso != null && !aviso.startsWith("✓");
         final TextView error = texto(aviso == null ? "" : aviso, esError ? PELIGRO : BIEN, 14);
+        error.setGravity(Gravity.CENTER);
         p.addView(error);
         final Button abrir = boton("Abrir", ACENTO);
         p.addView(abrir);
         if (huella.activada()) {
-            Button usar = boton("Usar huella", BORDE);
+            Button usar = conIcono(botonBorde("Usar huella", ACENTO), Icono.HUELLA);
             usar.setOnClickListener(v -> usarHuella());
             p.addView(usar);
         }
@@ -342,30 +363,37 @@ public class MainActivity extends Activity {
         FrameLayout raiz = new FrameLayout(this);
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
-        p.setPadding(px(16), px(12), px(16), 0);
+        p.setPadding(px(16), px(16), px(16), 0);
         raiz.addView(p, new FrameLayout.LayoutParams(-1, -1));
 
-        // Barra de arriba
+        // Barra de arriba: título, cuántas cuentas hay, candado y menú
         LinearLayout barra = fila();
+        LinearLayout encabezado = new LinearLayout(this);
+        encabezado.setOrientation(LinearLayout.VERTICAL);
         TextView t = titulo("Bóveda");
-        barra.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
-        Button menu = botonChico("⋮");
-        menu.setOnClickListener(v -> menu());
-        Button candado = botonChico("🔒");
-        candado.setOnClickListener(v -> bloquear());
-        barra.addView(candado);
-        barra.addView(menu);
+        t.setPadding(px(4), 0, 0, 0);
+        encabezado.addView(t);
+        TextView cuantas = texto(cuentas.size() == 1 ? "1 cuenta" : cuentas.size() + " cuentas", TENUE, 14);
+        cuantas.setPadding(px(4), 0, 0, 0);
+        encabezado.addView(cuantas);
+        barra.addView(encabezado, new LinearLayout.LayoutParams(0, -2, 1));
+        barra.addView(botonIcono(Icono.CANDADO, TEXTO, v -> bloquear()));
+        barra.addView(botonIcono(Icono.MENU, TEXTO, v -> menu()));
+        barra.setPadding(0, 0, 0, px(10));
         p.addView(barra);
 
-        // Buscador
+        // Buscador, con la lupa adentro
         final EditText buscar = campo("Buscar", false);
         buscar.setText(busqueda);
+        buscar.setCompoundDrawablesRelative(icono(Icono.BUSCAR, TENUE, 20), null, null, null);
+        buscar.setCompoundDrawablePadding(px(10));
         p.addView(buscar);
 
         // Categorías
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
         final LinearLayout chips = fila();
+        chips.setPadding(0, px(12), 0, px(6));
         hs.addView(chips);
         p.addView(hs);
 
@@ -391,13 +419,18 @@ public class MainActivity extends Activity {
         });
         refrescar.run();
 
-        // Botón +
-        Button mas = boton("+", ACENTO);
-        mas.setTextSize(28);
-        mas.setPadding(0, 0, 0, px(4));
-        mas.setBackground(redondo(ACENTO, 32));
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px(64), px(64), Gravity.BOTTOM | Gravity.END);
-        lp.setMargins(0, 0, px(20), px(24));
+        // Botón + flotante, abajo a la derecha
+        ImageView mas = new ImageView(this);
+        mas.setImageDrawable(new Icono(Icono.MAS, Color.WHITE));
+        mas.setPadding(px(18), px(18), px(18), px(18));
+        GradientDrawable circulo = new GradientDrawable();
+        circulo.setShape(GradientDrawable.OVAL);
+        circulo.setColor(ACENTO);
+        mas.setBackground(conToque(circulo, true));
+        mas.setElevation(px(6));
+        mas.setClickable(true);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(px(60), px(60), Gravity.BOTTOM | Gravity.END);
+        lp.setMargins(0, 0, px(20), px(28));
         mas.setOnClickListener(v -> pantallaEditar(null));
         raiz.addView(mas, lp);
 
@@ -418,11 +451,14 @@ public class MainActivity extends Activity {
         todas.addAll(cats.values());
         for (final String k : todas) {
             boolean elegida = k == null ? categoria == null : k.equalsIgnoreCase(categoria == null ? "" : categoria);
-            TextView chip = texto(k == null ? "Todas" : k, elegida ? Color.WHITE : TEXTO, 14);
-            chip.setPadding(px(14), px(7), px(14), px(7));
-            chip.setBackground(redondo(elegida ? ACENTO : TARJETA, 16));
+            TextView chip = texto(k == null ? "Todas" : k, elegida ? Color.WHITE : TENUE, 14);
+            chip.setTypeface(MEDIA);
+            chip.setPadding(px(16), px(7), px(16), px(7));
+            GradientDrawable fondo = redondo(elegida ? ACENTO : FONDO, 18);
+            if (!elegida) fondo.setStroke(px(1), BORDE);
+            chip.setBackground(conToque(fondo, false));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.setMargins(0, px(4), px(8), px(4));
+            lp.setMargins(0, 0, px(8), 0);
             chip.setOnClickListener(v -> {
                 categoria = k;
                 dibujarChips(chips, lista);
@@ -435,7 +471,7 @@ public class MainActivity extends Activity {
     private void dibujarLista(LinearLayout lista) {
         lista.removeAllViews();
         if (cuentas.isEmpty()) {
-            lista.addView(texto("Todavía no hay cuentas.\nToca + para agregar la primera.", TENUE, 15));
+            lista.addView(vacio("Todavía no hay cuentas", "Toca + para agregar la primera, o importa tus notas desde el menú ⋮."));
             return;
         }
         String q = busqueda.trim().toLowerCase(Locale.ROOT);
@@ -446,23 +482,31 @@ public class MainActivity extends Activity {
             if (!q.isEmpty() && !nombre.toLowerCase(Locale.ROOT).contains(q)
                     && !c.optString("usuario").toLowerCase(Locale.ROOT).contains(q)) continue;
             n++;
+            // Tarjeta: [inicial]  nombre / usuario · categoría  [copiar]
             LinearLayout f = fila();
-            f.setPadding(px(14), px(12), px(14), px(12));
-            f.setBackground(redondo(TARJETA, 12));
+            f.setPadding(px(12), px(10), px(4), px(10));
+            f.setBackground(conToque(redondo(TARJETA, 16), false));
+            f.addView(avatar(nombre, 42));
             LinearLayout textos = new LinearLayout(this);
             textos.setOrientation(LinearLayout.VERTICAL);
-            TextView tn = texto(nombre, TEXTO, 17);
-            tn.setTypeface(Typeface.DEFAULT_BOLD);
+            textos.setPadding(px(14), 0, px(4), 0);
+            TextView tn = texto(nombre, TEXTO, 16);
+            tn.setTypeface(MEDIA);
+            tn.setSingleLine(true);
+            tn.setEllipsize(TextUtils.TruncateAt.END);
+            tn.setPadding(0, 0, 0, px(1));
             textos.addView(tn);
             String u = c.optString("usuario");
-            if (!u.isEmpty()) textos.addView(texto(u, TENUE, 14));
-            f.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
-            if (!cat.isEmpty()) {
-                TextView tc = texto(cat, TENUE, 12);
-                tc.setPadding(px(8), px(3), px(8), px(3));
-                tc.setBackground(redondo(BORDE, 10));
-                f.addView(tc);
+            String debajo = u.isEmpty() ? cat : (cat.isEmpty() ? u : u + "  ·  " + cat);
+            if (!debajo.isEmpty()) {
+                TextView tu = texto(debajo, TENUE, 13);
+                tu.setSingleLine(true);
+                tu.setEllipsize(TextUtils.TruncateAt.END);
+                tu.setPadding(0, 0, 0, 0);
+                textos.addView(tu);
             }
+            f.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+            f.addView(botonIcono(Icono.COPIAR, TENUE, v -> copiarContrasena(nombre)));
             f.setOnClickListener(v -> pantallaDetalle(nombre));
             f.setOnLongClickListener(v -> {
                 copiarContrasena(nombre);
@@ -472,8 +516,26 @@ public class MainActivity extends Activity {
             lp.setMargins(0, 0, 0, px(8));
             lista.addView(f, lp);
         }
-        if (n == 0) lista.addView(texto("Ninguna coincide.", TENUE, 15));
-        else lista.addView(texto("Mantén presionada una cuenta para copiar su contraseña.", TENUE, 12));
+        if (n == 0) lista.addView(vacio("Ninguna coincide", "Prueba con otra palabra o elige «Todas»."));
+    }
+
+    /** Lo que se ve cuando la lista está vacía: un ícono grande y dos líneas. */
+    private View vacio(String titulo, String detalle) {
+        LinearLayout v = columna();
+        v.setGravity(Gravity.CENTER_HORIZONTAL);
+        v.setPadding(px(24), px(56), px(24), px(24));
+        ImageView i = new ImageView(this);
+        i.setImageDrawable(new Icono(Icono.ESCUDO, BORDE));
+        v.addView(i, new LinearLayout.LayoutParams(px(64), px(64)));
+        TextView t = texto(titulo, TEXTO, 17);
+        t.setTypeface(MEDIA);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, px(14), 0, px(2));
+        v.addView(t);
+        TextView d = texto(detalle, TENUE, 14);
+        d.setGravity(Gravity.CENTER);
+        v.addView(d);
+        return v;
     }
 
     private JSONObject cuenta(String nombre) {
@@ -488,14 +550,30 @@ public class MainActivity extends Activity {
             return;
         }
         LinearLayout p = columna();
-        p.addView(barraVolver(c.optString("nombre"), this::pantallaLista));
+        p.addView(barraVolver("", this::pantallaLista));
 
+        // Cabecera: inicial grande, nombre y categoría
+        LinearLayout cabeza = new LinearLayout(this);
+        cabeza.setOrientation(LinearLayout.VERTICAL);
+        cabeza.setGravity(Gravity.CENTER_HORIZONTAL);
+        cabeza.setPadding(0, 0, 0, px(12));
+        cabeza.addView(avatar(c.optString("nombre"), 72));
+        TextView tn = tituloCentrado(c.optString("nombre"));
+        tn.setTextSize(24);
+        cabeza.addView(tn);
         String cat = c.optString("categoria");
-        if (!cat.isEmpty()) p.addView(dato("Categoría", cat, null));
+        if (!cat.isEmpty()) {
+            TextView tc = texto(cat, TENUE, 13);
+            tc.setTypeface(MEDIA);
+            tc.setPadding(px(12), px(4), px(12), px(4));
+            tc.setBackground(redondo(TARJETA, 12));
+            cabeza.addView(tc, new LinearLayout.LayoutParams(-2, -2));
+        }
+        p.addView(cabeza);
 
         final String usuario = c.optString("usuario");
         if (!usuario.isEmpty()) {
-            p.addView(dato("Usuario", usuario, botonChico("Copiar", v -> copiar(usuario, false))));
+            p.addView(dato("Usuario", usuario, botonIcono(Icono.COPIAR, TENUE, v -> copiar(usuario, false))));
         }
 
         // Contraseña: oculta; se pide al núcleo solo si la quieres ver.
@@ -504,11 +582,13 @@ public class MainActivity extends Activity {
         valor.setTypeface(Typeface.MONOSPACE);
         valor.setTextIsSelectable(false);
         fc.addView(valor, new LinearLayout.LayoutParams(0, -2, 1));
-        final Button ojo = botonChico("👁");
+        final ImageView ojo = botonIcono(Icono.OJO, TENUE, null);
+        final boolean[] visibleClave = {false};
         ojo.setOnClickListener(v -> {
-            if (!"👁".equals(ojo.getText().toString())) {
+            if (visibleClave[0]) {
                 valor.setText("••••••••••");
-                ojo.setText("👁");
+                ojo.setImageDrawable(new Icono(Icono.OJO, TENUE));
+                visibleClave[0] = false;
                 return;
             }
             final long x = h;
@@ -518,7 +598,8 @@ public class MainActivity extends Activity {
                     ui.post(() -> {
                         if (h != x) return;
                         valor.setText(clave);
-                        ojo.setText("🙈");
+                        ojo.setImageDrawable(new Icono(Icono.OJO_NO, TENUE));
+                        visibleClave[0] = true;
                     });
                 } catch (Exception e) {
                     avisar(e.getMessage());
@@ -526,21 +607,24 @@ public class MainActivity extends Activity {
             });
         });
         fc.addView(ojo);
-        fc.addView(botonChico("Copiar", v -> copiarContrasena(nombre)));
+        fc.addView(botonIcono(Icono.COPIAR, ACENTO, v -> copiarContrasena(nombre)));
         p.addView(etiqueta("Contraseña"));
         p.addView(tarjeta(fc));
 
         String notas = c.optString("notas");
         if (!notas.isEmpty()) p.addView(dato("Notas", notas, null));
 
-        p.addView(texto("Modificada: " + new SimpleDateFormat("d/M/yyyy HH:mm", Locale.getDefault())
-                .format(new Date(c.optLong("modificada") * 1000)), TENUE, 13));
+        TextView fecha = texto("Modificada el " + new SimpleDateFormat("d/M/yyyy 'a las' HH:mm", Locale.getDefault())
+                .format(new Date(c.optLong("modificada") * 1000)), TENUE, 13);
+        fecha.setGravity(Gravity.CENTER);
+        fecha.setPadding(0, px(16), 0, 0);
+        p.addView(fecha);
 
         LinearLayout acciones = fila();
-        acciones.setPadding(0, px(16), 0, 0);
-        Button editar = boton("Editar", ACENTO);
+        acciones.setPadding(0, px(8), 0, 0);
+        Button editar = conIcono(boton("Editar", ACENTO), Icono.LAPIZ);
         editar.setOnClickListener(v -> pantallaEditar(c));
-        Button borrar = boton("Borrar", PELIGRO);
+        Button borrar = conIcono(botonBorde("Borrar", PELIGRO), Icono.BASURA);
         borrar.setOnClickListener(v -> confirmarBorrar(nombre));
         LinearLayout.LayoutParams mitad = new LinearLayout.LayoutParams(0, -2, 1);
         mitad.setMargins(0, 0, px(8), 0);
@@ -1311,6 +1395,69 @@ public class MainActivity extends Activity {
         return g;
     }
 
+    /** Fondo que se ilumina un poco al tocarlo (efecto «ripple» de Android). */
+    private Drawable conToque(Drawable fondo, boolean redonda) {
+        GradientDrawable mascara = new GradientDrawable();
+        mascara.setColor(Color.WHITE);
+        if (redonda) mascara.setShape(GradientDrawable.OVAL);
+        else mascara.setCornerRadius(px(16));
+        return new RippleDrawable(ColorStateList.valueOf(0x26FFFFFF), fondo, fondo == null ? mascara : null);
+    }
+
+    /** Un ícono listo para ponerlo al lado de un texto. */
+    private Icono icono(String nombre, int color, int tamDp) {
+        Icono i = new Icono(nombre, color);
+        i.setBounds(0, 0, px(tamDp), px(tamDp));
+        return i;
+    }
+
+    /** Botón redondo con solo un ícono (copiar, ver, menú…). */
+    private ImageView botonIcono(String nombre, int color, View.OnClickListener al) {
+        ImageView b = new ImageView(this);
+        b.setImageDrawable(new Icono(nombre, color));
+        b.setPadding(px(11), px(11), px(11), px(11));
+        b.setBackground(conToque(null, true));
+        b.setLayoutParams(new LinearLayout.LayoutParams(px(44), px(44)));
+        b.setClickable(true);
+        if (al != null) b.setOnClickListener(al);
+        return b;
+    }
+
+    /** Círculo de color con la primera letra del nombre. */
+    private TextView avatar(String nombre, int tamDp) {
+        String n = nombre.trim();
+        String inicial = n.isEmpty() ? "?" : n.substring(0, n.offsetByCodePoints(0, 1)).toUpperCase(Locale.getDefault());
+        int color = AVATARES[Math.abs(n.toLowerCase(Locale.ROOT).hashCode() % AVATARES.length)];
+        TextView a = new TextView(this);
+        a.setText(inicial);
+        a.setTextColor(color);
+        a.setTextSize(tamDp * 0.42f);
+        a.setTypeface(Typeface.DEFAULT_BOLD);
+        a.setGravity(Gravity.CENTER);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor((color & 0x00FFFFFF) | 0x2E000000);   // el mismo color, transparente
+        a.setBackground(g);
+        a.setLayoutParams(new LinearLayout.LayoutParams(px(tamDp), px(tamDp)));
+        return a;
+    }
+
+    /** El logo de las pantallas de entrada: un escudo dentro de un círculo. */
+    private View logo() {
+        ImageView l = new ImageView(this);
+        l.setImageDrawable(new Icono(Icono.ESCUDO, ACENTO));
+        l.setPadding(px(22), px(22), px(22), px(22));
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor((ACENTO & 0x00FFFFFF) | 0x24000000);
+        l.setBackground(g);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(px(88), px(88));
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        lp.setMargins(0, 0, 0, px(8));
+        l.setLayoutParams(lp);
+        return l;
+    }
+
     private LinearLayout columna() {
         LinearLayout p = new LinearLayout(this);
         p.setOrientation(LinearLayout.VERTICAL);
@@ -1349,23 +1496,32 @@ public class MainActivity extends Activity {
     }
 
     private TextView titulo(String s) {
-        TextView t = texto(s, TEXTO, 26);
+        TextView t = texto(s, TEXTO, 28);
         t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, px(8), 0, px(12));
+        t.setPadding(0, px(8), 0, px(8));
+        return t;
+    }
+
+    private TextView tituloCentrado(String s) {
+        TextView t = titulo(s);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, px(8), 0, px(4));
         return t;
     }
 
     private TextView etiqueta(String s) {
         TextView t = texto(s, TENUE, 13);
-        t.setPadding(0, px(12), 0, px(2));
+        t.setTypeface(MEDIA);
+        t.setPadding(px(4), px(14), 0, px(4));
         return t;
     }
 
     private View caja(String s, int color) {
-        TextView t = texto(s, color, 14);
-        t.setPadding(px(14), px(12), px(14), px(12));
-        GradientDrawable g = redondo(TARJETA, 10);
-        g.setStroke(px(1), color);
+        TextView t = texto(s, TEXTO, 14);
+        t.setLineSpacing(0, 1.15f);
+        t.setPadding(px(16), px(14), px(16), px(14));
+        GradientDrawable g = redondo((color & 0x00FFFFFF) | 0x1A000000, 14);
+        g.setStroke(px(1), (color & 0x00FFFFFF) | 0x66000000);
         t.setBackground(g);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(0, px(12), 0, px(4));
@@ -1376,8 +1532,10 @@ public class MainActivity extends Activity {
     private LinearLayout tarjeta(View contenido) {
         LinearLayout t = new LinearLayout(this);
         t.setOrientation(LinearLayout.VERTICAL);
-        t.setPadding(px(14), px(10), px(14), px(10));
-        t.setBackground(redondo(TARJETA, 12));
+        t.setPadding(px(16), px(8), px(8), px(8));
+        t.setMinimumHeight(px(56));
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setBackground(redondo(TARJETA, 16));
         t.addView(contenido);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(0, px(4), 0, px(4));
@@ -1400,11 +1558,16 @@ public class MainActivity extends Activity {
 
     private View barraVolver(String titulo, final Runnable volver) {
         LinearLayout f = fila();
-        Button b = botonChico("←", v -> volver.run());
-        b.setTextSize(22);
-        f.addView(b);
+        f.setPadding(0, 0, 0, px(4));
+        ImageView b = botonIcono(Icono.ATRAS, TEXTO, v -> volver.run());
+        LinearLayout.LayoutParams lb = new LinearLayout.LayoutParams(px(44), px(44));
+        lb.setMargins(-px(10), 0, 0, 0);
+        f.addView(b, lb);
         TextView t = titulo(titulo);
-        t.setPadding(px(8), px(8), 0, px(8));
+        t.setTextSize(22);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.setPadding(px(6), px(8), 0, px(8));
         f.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
         return f;
     }
@@ -1415,9 +1578,15 @@ public class MainActivity extends Activity {
         e.setTextColor(TEXTO);
         e.setTextSize(17);
         e.setSingleLine(true);
-        e.setPadding(px(14), px(12), px(14), px(12));
-        GradientDrawable g = redondo(TARJETA, 10);
-        g.setStroke(px(1), BORDE);
+        e.setPadding(px(16), px(14), px(16), px(14));
+        // Borde gris; azul mientras escribes en él.
+        GradientDrawable normal = redondo(TARJETA, 14);
+        normal.setStroke(px(1), BORDE);
+        GradientDrawable activo = redondo(TARJETA, 14);
+        activo.setStroke(px(2), ACENTO);
+        StateListDrawable g = new StateListDrawable();
+        g.addState(new int[]{android.R.attr.state_focused}, activo);
+        g.addState(new int[]{}, normal);
         e.setBackground(g);
         // El teclado no guarda lo que escribes para sugerirlo después.
         e.setImeOptions(EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
@@ -1442,10 +1611,36 @@ public class MainActivity extends Activity {
         b.setAllCaps(false);
         b.setTextColor(Color.WHITE);
         b.setTextSize(16);
-        b.setBackground(redondo(color, 10));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, px(50));
+        b.setTypeface(MEDIA);
+        b.setStateListAnimator(null);
+        b.setBackground(conToque(redondo(color, 14), false));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, px(52));
         lp.setMargins(0, px(10), 0, px(4));
         b.setLayoutParams(lp);
+        return b;
+    }
+
+    /** Botón con borde y fondo casi transparente, para acciones secundarias o peligrosas. */
+    private Button botonBorde(String s, int color) {
+        Button b = boton(s, color);
+        b.setTextColor(color);
+        GradientDrawable g = redondo((color & 0x00FFFFFF) | 0x14000000, 14);
+        g.setStroke(px(1), (color & 0x00FFFFFF) | 0x80000000);
+        b.setBackground(conToque(g, false));
+        return b;
+    }
+
+    /** Pone un ícono a la izquierda del texto de un botón. */
+    private Button conIcono(final Button b, String nombre) {
+        final int tam = px(20), separacion = px(10);
+        b.setCompoundDrawablesRelative(icono(nombre, b.getCurrentTextColor(), 20), null, null, null);
+        b.setCompoundDrawablePadding(separacion);
+        // Android pone el ícono pegado al borde: se centra junto con el texto.
+        b.addOnLayoutChangeListener((v, l, t, r, ab, ol, ot, or, oab) -> {
+            int contenido = tam + separacion + Math.round(b.getPaint().measureText(b.getText().toString()));
+            int lado = Math.max(0, (r - l - contenido) / 2);
+            if (b.getPaddingLeft() != lado) b.post(() -> b.setPadding(lado, 0, lado, 0));
+        });
         return b;
     }
 
@@ -1453,9 +1648,11 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextColor(TEXTO);
-        b.setTextSize(16);
-        b.setBackground(redondo(0x00000000, 8));
+        b.setTextColor(ACENTO);
+        b.setTextSize(15);
+        b.setTypeface(MEDIA);
+        b.setStateListAnimator(null);
+        b.setBackground(conToque(null, false));
         b.setMinWidth(px(44));
         b.setMinimumWidth(px(44));
         b.setPadding(px(10), 0, px(10), 0);
