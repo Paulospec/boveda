@@ -18,6 +18,9 @@ En vez de instalar una app ajena, quise hacer la mía y entender de verdad cómo
 - **Generador** de contraseñas al azar y de **PIN** numérico.
 - **Copiar** la contraseña: se marca como sensible y se borra del portapapeles a los 30 s.
 - **Huella** para abrir, con una llave guardada en el chip de seguridad del celular.
+- **Importar notas**: pegas la nota donde tenías tus contraseñas y la app arma las cuentas; las revisas
+  una por una antes de guardarlas y al final te dice qué líneas no usó. El texto pegado se borra del
+  portapapeles.
 - **Respaldo y restauración** de la bóveda cifrada (por ejemplo, en Drive).
 - **Bloqueo automático** al salir de la app. **Sin capturas de pantalla**, y en la lista de apps
   recientes se ve en blanco.
@@ -55,7 +58,7 @@ Este diseño ya resiste lo que se sabe de ellas:
 ## Estructura
 
 ```
-nucleo/     Rust — cifrado, formato del archivo y generador (con pruebas)
+nucleo/     Rust — cifrado, formato del archivo, generador e importación de notas (con pruebas)
 android/
   src/      Rust — puente JNI: libboveda.so
   app/      Java — pantallas, huella, portapapeles y respaldos (sin Gradle ni librerías)
@@ -77,14 +80,16 @@ bash android/armar.sh instalar  # además lo instala por adb
 
 ## Pruebas
 
-- **20 pruebas** del núcleo. Entre otras:
+- **28 pruebas** del núcleo. Entre otras:
   - el archivo no deja ver ningún nombre ni contraseña;
   - una maestra incorrecta o un solo bit alterado impiden abrirlo;
   - no se pisa una bóveda que ya existe ni se repiten nombres;
   - al cambiar la maestra, la vieja deja de funcionar;
-  - los PIN salen solo con números.
+  - los PIN salen solo con números;
+  - la importación reconoce distintos formatos de nota y no pierde ninguna línea.
 - Prueba de punta a punta en un celular real, por `adb`: crear, agregar, buscar, copiar y borrar el
-  portapapeles, bloqueo, editar, borrar, cambiar la maestra, y respaldar y restaurar.
+  portapapeles, bloqueo, editar, borrar, cambiar la maestra, y respaldar y restaurar. La importación
+  de notas se usó de verdad para pasar las contraseñas de las notas del celular a la app.
 
 ## Límites (para ser honesto)
 
