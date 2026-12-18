@@ -14,8 +14,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.CancellationSignal;
 import android.os.Looper;
 import android.os.PersistableBundle;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextWatcher;
@@ -58,6 +60,8 @@ import java.util.TreeMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import javax.crypto.Cipher;
+
 /**
  * Toda la app en una pantalla que va cambiando de contenido:
  * crear / desbloquear → lista → detalle → editar.
@@ -90,6 +94,11 @@ public class MainActivity extends Activity {
     private List<JSONObject> cuentas = new ArrayList<>();
     private String busqueda = "", categoria = null;
     private Runnable atras;             // qué hace el botón Atrás en la pantalla actual
+    private Huella huella;
+    private boolean enDesbloqueo;       // se está mostrando la pantalla de la contraseña maestra
+    private boolean huellaPedida;       // ya se mostró la huella desde que volviste a la app
+    private TextView avisoDesbloqueo;
+    private CancellationSignal cancelarHuella;
 
     // ================= ciclo de vida =================
 
@@ -101,7 +110,18 @@ public class MainActivity extends Activity {
         getWindow().setNavigationBarColor(FONDO);
         dp = getResources().getDisplayMetrics().density;
         archivo = new File(getFilesDir(), "principal.boveda");
+        huella = new Huella(this);
         inicio(null);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // La huella se pide sola al entrar, una vez; si la cancelas queda el botón.
+        if (enDesbloqueo && h == 0 && !huellaPedida && !eligiendoArchivo && huella.activada()) {
+            huellaPedida = true;
+            usarHuella();
+        }
     }
 
     @Override
@@ -114,7 +134,11 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         visible = false;
-        if (!eligiendoArchivo) bloquear();
+        if (!eligiendoArchivo) {
+            huellaPedida = false;
+            if (cancelarHuella != null) cancelarHuella.cancel();
+            bloquear();
+        }
     }
 
     @Override
@@ -206,22 +230,16 @@ public class MainActivity extends Activity {
         p.addView(error);
         final Button abrir = boton("Abrir", ACENTO);
         p.addView(abrir);
+        if (huella.activada()) {
+            Button usar = boton("Usar huella", BORDE);
+            usar.setOnClickListener(v -> usarHuella());
+            p.addView(usar);
+        }
         p.addView(enlace("Restaurar un respaldo", v -> elegirRestaurar()));
         abrir.setOnClickListener(v -> {
             final byte[] clave = bytes(m);
             if (clave.length == 0) return;
-            abrir.setEnabled(false);
-            error.setTextColor(TENUE);
-            error.setText("Abriendo…");
-            hilo.execute(() -> {
-                try {
-                    abierta(Nucleo.abrir(archivo.getPath(), clave));
-                } catch (Exception e) {
-                    ui.post(() -> pantallaDesbloquear(e.getMessage()));
-                } finally {
-                    Arrays.fill(clave, (byte) 0);
-                }
-            });
+            abrirCon(clave, false);
         });
         m.setOnEditorActionListener((v, accion, ev) -> {
             abrir.performClick();
@@ -229,7 +247,66 @@ public class MainActivity extends Activity {
         });
         atras = null;
         mostrar(scroll(p));
-        teclado(m);
+        avisoDesbloqueo = error;
+        enDesbloqueo = true;
+        if (!huella.activada()) teclado(m);
+    }
+
+    /** Abre con la maestra (escrita o sacada con la huella) y luego llena el arreglo de ceros. */
+    private void abrirCon(final byte[] clave, final boolean deHuella) {
+        avisoDesbloqueo.setTextColor(TENUE);
+        avisoDesbloqueo.setText("Abriendo…");
+        hilo.execute(() -> {
+            try {
+                abierta(Nucleo.abrir(archivo.getPath(), clave));
+            } catch (Exception e) {
+                ui.post(() -> {
+                    String m = e.getMessage();
+                    if (deHuella) {
+                        // La maestra guardada ya no sirve (se cambió en otro lado): se olvida.
+                        huella.desactivar();
+                        m = "La huella quedó desactualizada. Abre con la contraseña maestra y vuelve a activarla.";
+                    }
+                    pantallaDesbloquear(m);
+                });
+            } finally {
+                Arrays.fill(clave, (byte) 0);
+            }
+        });
+    }
+
+    private void usarHuella() {
+        final Cipher c;
+        try {
+            c = huella.descifrador();
+        } catch (KeyPermanentlyInvalidatedException e) {
+            huella.desactivar();
+            pantallaDesbloquear("Cambiaron las huellas del celular: por seguridad, abre con la contraseña maestra y vuelve a activar la huella.");
+            return;
+        } catch (Exception e) {
+            huella.desactivar();
+            pantallaDesbloquear("La huella dejó de funcionar. Abre con la contraseña maestra y vuelve a activarla.");
+            return;
+        }
+        cancelarHuella = Huella.pedir(this, "Abrir Bóveda", c, new Huella.Resultado() {
+            public void ok(Cipher autenticado) {
+                cancelarHuella = null;
+                try {
+                    abrirCon(huella.leer(autenticado), true);
+                } catch (Exception e) {
+                    huella.desactivar();
+                    pantallaDesbloquear("No se pudo leer con la huella. Abre con la contraseña maestra.");
+                }
+            }
+
+            public void error(String mensaje) {
+                cancelarHuella = null;
+                if (mensaje != null && enDesbloqueo) {
+                    avisoDesbloqueo.setTextColor(PELIGRO);
+                    avisoDesbloqueo.setText(mensaje);
+                }
+            }
+        });
     }
 
     /** Se llama desde el hilo del núcleo cuando la bóveda quedó abierta. */
@@ -653,10 +730,15 @@ public class MainActivity extends Activity {
     }
 
     private void menu() {
-        String[] opciones = {"Guardar un respaldo", "Cambiar contraseña maestra"};
+        String[] opciones = {"Guardar un respaldo", "Cambiar contraseña maestra",
+                huella.activada() ? "Desactivar huella" : "Activar huella"};
         new AlertDialog.Builder(this).setItems(opciones, (d, i) -> {
             if (i == 0) elegirRespaldo();
-            else pantallaCambiarMaestra();
+            else if (i == 1) pantallaCambiarMaestra();
+            else if (huella.activada()) {
+                huella.desactivar();
+                avisar("Huella desactivada.");
+            } else pantallaActivarHuella();
         }).show();
     }
 
@@ -689,9 +771,12 @@ public class MainActivity extends Activity {
                 try {
                     Nucleo.cambiarMaestra(x, a);
                     ui.post(() -> {
+                        boolean teniaHuella = huella.activada();
+                        huella.desactivar();   // guardaba la maestra vieja
                         if (h != x) return;
                         pantallaLista();
-                        avisar("Contraseña maestra cambiada. Guarda un respaldo nuevo.");
+                        avisar("Contraseña maestra cambiada. Guarda un respaldo nuevo"
+                                + (teniaHuella ? " y vuelve a activar la huella." : "."));
                     });
                 } catch (Exception e) {
                     ui.post(() -> {
@@ -707,6 +792,85 @@ public class MainActivity extends Activity {
         atras = this::pantallaLista;
         mostrar(scroll(p));
         teclado(m1);
+    }
+
+    private void pantallaActivarHuella() {
+        String problema = Huella.problema(this);
+        if (problema != null) {
+            avisar(problema);
+            return;
+        }
+        LinearLayout p = columna();
+        p.addView(barraVolver("Activar huella", this::pantallaLista));
+        p.addView(texto("Escribe tu contraseña maestra una vez más. Se guarda cifrada con una llave del chip de seguridad del celular, que solo se abre con tu huella.", TENUE, 15));
+        final EditText m = campo("Contraseña maestra", true);
+        p.addView(m);
+        p.addView(caja("Si alguien agrega una huella nueva al celular, esto se desactiva solo y te pedirá la contraseña maestra.", TENUE));
+        final TextView error = texto("", PELIGRO, 14);
+        p.addView(error);
+        final Button activar = boton("Activar", ACENTO);
+        p.addView(activar);
+        activar.setOnClickListener(v -> {
+            final byte[] clave = bytes(m);
+            if (clave.length == 0) return;
+            activar.setEnabled(false);
+            error.setTextColor(TENUE);
+            error.setText("Comprobando…");
+            hilo.execute(() -> {
+                // Primero se comprueba que sea la maestra correcta.
+                try {
+                    Nucleo.cerrar(Nucleo.abrir(archivo.getPath(), clave));
+                } catch (Exception e) {
+                    Arrays.fill(clave, (byte) 0);
+                    ui.post(() -> {
+                        error.setTextColor(PELIGRO);
+                        error.setText(e.getMessage());
+                        activar.setEnabled(true);
+                    });
+                    return;
+                }
+                ui.post(() -> {
+                    final Cipher c;
+                    try {
+                        c = huella.cifradorNuevo();
+                    } catch (Exception e) {
+                        Arrays.fill(clave, (byte) 0);
+                        huella.desactivar();
+                        error.setTextColor(PELIGRO);
+                        error.setText("No se pudo preparar la huella: " + e.getMessage());
+                        activar.setEnabled(true);
+                        return;
+                    }
+                    error.setText("");
+                    Huella.pedir(this, "Confirma con tu huella", c, new Huella.Resultado() {
+                        public void ok(Cipher autenticado) {
+                            try {
+                                huella.guardar(autenticado, clave);
+                                pantallaLista();
+                                avisar("Huella activada. La próxima vez abre con tu dedo.");
+                            } catch (Exception e) {
+                                huella.desactivar();
+                                avisar("No se pudo activar: " + e.getMessage());
+                                activar.setEnabled(true);
+                            } finally {
+                                Arrays.fill(clave, (byte) 0);
+                            }
+                        }
+
+                        public void error(String mensaje) {
+                            Arrays.fill(clave, (byte) 0);
+                            huella.desactivar();
+                            error.setTextColor(PELIGRO);
+                            error.setText(mensaje == null ? "Cancelado." : mensaje);
+                            activar.setEnabled(true);
+                        }
+                    });
+                });
+            });
+        });
+        atras = this::pantallaLista;
+        mostrar(scroll(p));
+        teclado(m);
     }
 
     // ================= portapapeles =================
@@ -824,6 +988,7 @@ public class MainActivity extends Activity {
 
     private void restaurar(byte[] datos) {
         bloquear();
+        huella.desactivar();   // la maestra del respaldo puede ser otra
         File tmp = new File(archivo.getPath() + ".tmp");
         try (FileOutputStream out = new FileOutputStream(tmp)) {
             out.write(datos);
@@ -868,6 +1033,7 @@ public class MainActivity extends Activity {
     }
 
     private void mostrar(View v) {
+        enDesbloqueo = false;
         v.setBackgroundColor(FONDO);
         setContentView(v);
     }

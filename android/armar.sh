@@ -13,8 +13,8 @@ PLAT="$SDK/platforms/android-35/android.jar"
 ADB="/mnt/c/Users/PAULO/android-tools/platform-tools/adb.exe"
 MIN_SDK=28
 OBJETIVO_SDK=34
-VERSION_CODE=1
-VERSION_NAME=0.1
+VERSION_CODE=2
+VERSION_NAME=0.2
 FIRMA="firma.keystore"   # llave para firmar: solo en esta laptop, nunca en git (sin ella no se puede actualizar la app)
 
 if [ ! -f "$FIRMA" ]; then

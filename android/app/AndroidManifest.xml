@@ -2,8 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="app.boveda">
 
-    <!-- Sin permisos: ni internet, ni archivos. Los respaldos usan el selector de archivos
-         de Android, que solo da acceso al archivo que tú eliges. -->
+    <!-- Sin internet ni acceso a tus archivos: los respaldos usan el selector de archivos
+         de Android, que solo da acceso al archivo que tú eliges. El único permiso es la huella. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <!-- allowBackup=false: la bóveda no se sube sola a la nube; el respaldo lo haces tú. -->
     <application
