@@ -37,6 +37,15 @@ final class Nucleo {
 
     static synchronized native void cambiarMaestra(long h, byte[] nueva);
 
+    /**
+     * Autocompletar: JSON {clave, cuentas:[{nombre, usuario, asociada, parecida}]} para la app
+     * (paquete) o la página (dominio; vacío si es una app). Sin contraseñas.
+     */
+    static synchronized native String sugerencias(long h, String paquete, String dominio);
+
+    /** Recuerda que la cuenta se usa en esa app o página (la clave que dio sugerencias). */
+    static synchronized native void asociar(long h, String nombre, String clave);
+
     /** Arma cuentas a partir de una nota pegada: JSON con lineas, borradores y sin_usar. */
     static native String importar(String nota);
 

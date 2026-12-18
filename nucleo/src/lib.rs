@@ -1,7 +1,8 @@
 //! Núcleo del gestor de contraseñas: cifrado, formato del archivo, generador, importación
-//! de notas y revisión de contraseñas débiles.
+//! de notas, revisión de contraseñas débiles y sugerencias para el autocompletar.
 //! No tiene pantallas: la app de Android lo usa a través del puente de `android/`.
 
+pub mod autocompletar;
 pub mod boveda;
 pub mod cifrado;
 pub mod fuerza;

@@ -37,6 +37,10 @@ pub struct Entrada {
     pub categoria: String,
     /// Segundos desde 1970 (UTC).
     pub modificada: u64,
+    /// Apps y páginas donde se usa (para el autocompletar): «app:com.instagram.android» o
+    /// «web:instagram.com». Va cifrado con todo lo demás.
+    #[serde(default)]
+    pub apps: Vec<String>,
 }
 
 impl Entrada {
@@ -48,6 +52,7 @@ impl Entrada {
             notas: notas.to_string(),
             categoria: categoria.trim().to_string(),
             modificada: ahora(),
+            apps: Vec::new(),
         }
     }
 }
@@ -192,8 +197,27 @@ impl Boveda {
             return Err(Error::NombreRepetido(nueva.nombre.clone()));
         }
         nueva.modificada = ahora();
+        // Editar la cuenta no le quita las apps donde ya se usa.
+        if nueva.apps.is_empty() {
+            nueva.apps = self.entradas[i].apps.clone();
+        }
         self.entradas[i] = nueva;
         self.entradas.sort_by_key(|e| e.nombre.to_lowercase());
+        self.guardar()
+    }
+
+    /// Recuerda que la cuenta se usa en esa app o página (autocompletar) y guarda.
+    pub fn asociar(&mut self, nombre: &str, app: &str) -> Result<(), Error> {
+        let n = nombre.trim().to_lowercase();
+        let e = self
+            .entradas
+            .iter_mut()
+            .find(|e| e.nombre.to_lowercase() == n)
+            .ok_or_else(|| Error::NoEncontrada(nombre.to_string()))?;
+        if e.apps.iter().any(|a| a == app) {
+            return Ok(());
+        }
+        e.apps.push(app.to_string());
         self.guardar()
     }
 
@@ -253,6 +277,21 @@ mod pruebas {
         let r = dir.join(nombre);
         let _ = fs::remove_file(&r);
         r
+    }
+
+    #[test]
+    fn asociar_se_guarda_y_editar_no_lo_borra() {
+        let r = ruta_prueba("apps.boveda");
+        let mut b = Boveda::crear_con_costo(&r, "maestra123", Costo::PRUEBAS).unwrap();
+        b.agregar(Entrada::nueva("Instagram", "yo", "clave1", "", "")).unwrap();
+        b.asociar("instagram", "app:com.instagram.android").unwrap();
+        b.asociar("Instagram", "app:com.instagram.android").unwrap(); // no se repite
+        b.actualizar("Instagram", Entrada::nueva("Instagram", "yo", "clave2", "", "Redes")).unwrap();
+        drop(b);
+        let b = Boveda::abrir(&r, "maestra123").unwrap();
+        let e = b.buscar("Instagram").unwrap();
+        assert_eq!(e.apps, ["app:com.instagram.android"]);
+        assert_eq!(e.contrasena, "clave2");
     }
 
     #[test]

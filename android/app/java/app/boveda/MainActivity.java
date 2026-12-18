@@ -17,6 +17,11 @@ import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.widget.ImageView;
+import android.service.autofill.Dataset;
+import android.view.autofill.AutofillId;
+import android.view.autofill.AutofillManager;
+import android.view.autofill.AutofillValue;
+import android.widget.RemoteViews;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -126,6 +131,10 @@ public class MainActivity extends Activity {
     private JSONArray importLineas, importBorradores, importSinUsar;
     private int importGuardadas;
     private List<String> importOmitidas = new ArrayList<>();
+    // Autocompletar: Bóveda se abrió desde otra app para rellenar su inicio de sesión.
+    private boolean modoAuto;
+    private String autoPaquete, autoDominio, autoNombre;
+    private AutofillId autoUsuario, autoClave;
 
     // ================= ciclo de vida =================
 
@@ -142,6 +151,16 @@ public class MainActivity extends Activity {
         dp = getResources().getDisplayMetrics().density;
         archivo = new File(getFilesDir(), "principal.boveda");
         huella = new Huella(this);
+        Intent pedido = getIntent();
+        if (pedido != null && Autocompletar.ACCION.equals(pedido.getAction())) {
+            modoAuto = true;
+            autoPaquete = pedido.getStringExtra(Autocompletar.EXTRA_PAQUETE);
+            autoDominio = pedido.getStringExtra(Autocompletar.EXTRA_DOMINIO);
+            autoNombre = pedido.getStringExtra(Autocompletar.EXTRA_NOMBRE_APP);
+            autoUsuario = pedido.getParcelableExtra(Autocompletar.EXTRA_USUARIO);
+            autoClave = pedido.getParcelableExtra(Autocompletar.EXTRA_CLAVE);
+            setResult(RESULT_CANCELED);
+        }
         inicio(null);
     }
 
@@ -166,6 +185,13 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         visible = false;
+        if (modoAuto) {
+            // Rellenando otra app: si la dejas, se cierra de inmediato (sin los 30 s).
+            if (cancelarHuella != null) cancelarHuella.cancel();
+            bloquear();
+            finish();
+            return;
+        }
         if (!eligiendoArchivo) {
             huellaPedida = false;
             if (cancelarHuella != null) cancelarHuella.cancel();
@@ -263,7 +289,8 @@ public class MainActivity extends Activity {
         LinearLayout p = columnaCentrada();
         p.addView(logo());
         p.addView(tituloCentrado("Bóveda"));
-        TextView lema = texto("Tus contraseñas, solo en este celular.", TENUE, 15);
+        TextView lema = texto(modoAuto ? "Para rellenar tu cuenta en " + autoNombre + "."
+                : "Tus contraseñas, solo en este celular.", TENUE, 15);
         lema.setGravity(Gravity.CENTER);
         lema.setPadding(0, 0, 0, px(20));
         p.addView(lema);
@@ -281,7 +308,7 @@ public class MainActivity extends Activity {
             usar.setOnClickListener(v -> usarHuella());
             p.addView(usar);
         }
-        p.addView(enlace("Restaurar un respaldo", v -> elegirRestaurar()));
+        if (!modoAuto) p.addView(enlace("Restaurar un respaldo", v -> elegirRestaurar()));
         abrir.setOnClickListener(v -> {
             if (esperaRestante() > 0) return;
             final byte[] clave = bytes(m);
@@ -419,7 +446,117 @@ public class MainActivity extends Activity {
             h = x;
             ajustes().edit().putInt("fallos", 0).putLong("esperaHasta", 0).apply();
             cargar(json);
-            pantallaLista();
+            if (modoAuto) pantallaElegir();
+            else pantallaLista();
+        });
+    }
+
+    // ================= autocompletar =================
+
+    /** Elige qué cuenta rellenar en la otra app. Si ya hay una sola usada ahí, la rellena directo. */
+    private void pantallaElegir() {
+        final long x = h;
+        hilo.execute(() -> {
+            try {
+                final JSONObject o = new JSONObject(Nucleo.sugerencias(x, autoPaquete, autoDominio));
+                ui.post(() -> {
+                    if (h != x) return;
+                    JSONArray cs = o.optJSONArray("cuentas");
+                    String claveApp = o.optString("clave");
+                    int asociadas = 0;
+                    JSONObject unica = null;
+                    for (int i = 0; cs != null && i < cs.length(); i++) {
+                        if (cs.optJSONObject(i).optBoolean("asociada")) {
+                            asociadas++;
+                            unica = cs.optJSONObject(i);
+                        }
+                    }
+                    if (asociadas == 1) rellenar(unica.optString("nombre"), unica.optString("usuario"), claveApp);
+                    else dibujarElegir(cs, claveApp);
+                });
+            } catch (Exception e) {
+                avisar(e.getMessage());
+            }
+        });
+    }
+
+    private void dibujarElegir(final JSONArray cs, final String claveApp) {
+        LinearLayout p = columna();
+        p.addView(barraVolver("Elige la cuenta", this::finish));
+        p.addView(texto("Para " + autoNombre + ". Bóveda la recordará: la próxima vez se rellena sola.", TENUE, 14));
+        final EditText buscar = campo("Buscar", false);
+        buscar.setCompoundDrawablesRelative(icono(Icono.BUSCAR, TENUE, 20), null, null, null);
+        buscar.setCompoundDrawablePadding(px(10));
+        p.addView(buscar);
+        final LinearLayout lista = new LinearLayout(this);
+        lista.setOrientation(LinearLayout.VERTICAL);
+        lista.setPadding(0, px(8), 0, 0);
+        p.addView(lista);
+        final Runnable dibujar = () -> {
+            lista.removeAllViews();
+            String q = buscar.getText().toString().trim().toLowerCase(Locale.ROOT);
+            for (int i = 0; cs != null && i < cs.length(); i++) {
+                final JSONObject c = cs.optJSONObject(i);
+                final String nombre = c.optString("nombre"), usuario = c.optString("usuario");
+                if (!q.isEmpty() && !nombre.toLowerCase(Locale.ROOT).contains(q)
+                        && !usuario.toLowerCase(Locale.ROOT).contains(q)) continue;
+                LinearLayout f = fila();
+                f.setPadding(px(12), px(10), px(12), px(10));
+                f.setBackground(conToque(redondo(TARJETA, 16), false));
+                f.addView(avatar(nombre, 42));
+                LinearLayout textos = new LinearLayout(this);
+                textos.setOrientation(LinearLayout.VERTICAL);
+                textos.setPadding(px(14), 0, px(4), 0);
+                TextView tn = texto(nombre, TEXTO, 16);
+                tn.setTypeface(MEDIA);
+                textos.addView(tn);
+                if (!usuario.isEmpty()) textos.addView(texto(usuario, TENUE, 13));
+                f.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+                if (c.optBoolean("asociada") || c.optBoolean("parecida")) {
+                    TextView et = texto(c.optBoolean("asociada") ? "Usada aquí" : "Sugerida", ACENTO, 12);
+                    et.setTypeface(MEDIA);
+                    f.addView(et);
+                }
+                f.setOnClickListener(v -> rellenar(nombre, usuario, claveApp));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.setMargins(0, 0, 0, px(8));
+                lista.addView(f, lp);
+            }
+        };
+        buscar.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(Editable s) {
+                dibujar.run();
+            }
+        });
+        dibujar.run();
+        atras = this::finish;
+        mostrar(scroll(p));
+    }
+
+    /** Recuerda la cuenta para esta app y le entrega a Android el usuario y la contraseña. */
+    private void rellenar(final String nombre, final String usuario, final String claveApp) {
+        final long x = h;
+        hilo.execute(() -> {
+            try {
+                Nucleo.asociar(x, nombre, claveApp);
+                final String clave = Nucleo.contrasena(x, nombre);
+                ui.post(() -> {
+                    if (h != x) return;
+                    RemoteViews vista = new RemoteViews(getPackageName(), android.R.layout.simple_list_item_1);
+                    vista.setTextViewText(android.R.id.text1, nombre);
+                    Dataset.Builder d = new Dataset.Builder(vista);
+                    if (autoUsuario != null && !usuario.isEmpty()) d.setValue(autoUsuario, AutofillValue.forText(usuario));
+                    if (autoClave != null) d.setValue(autoClave, AutofillValue.forText(clave));
+                    Intent r = new Intent().putExtra(AutofillManager.EXTRA_AUTHENTICATION_RESULT, d.build());
+                    setResult(RESULT_OK, r);
+                    bloquear();
+                    finish();
+                });
+            } catch (Exception e) {
+                avisar(e.getMessage());
+            }
         });
     }
 

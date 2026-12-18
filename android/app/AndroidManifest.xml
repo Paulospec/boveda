@@ -24,5 +24,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Autocompletar: Android lo llama al tocar un campo de usuario o contraseña en otra app.
+             Solo Android puede conectarse a él (BIND_AUTOFILL_SERVICE). Se activa a mano en
+             Ajustes → Autocompletar, eligiendo «Bóveda». -->
+        <service
+            android:name=".Autocompletar"
+            android:label="Bóveda"
+            android:exported="true"
+            android:permission="android.permission.BIND_AUTOFILL_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.autofill.AutofillService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

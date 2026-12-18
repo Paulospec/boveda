@@ -27,6 +27,10 @@ En vez de instalar una app ajena, quise hacer la mía y entender de verdad cómo
 - **Generador** de contraseñas al azar y de **PIN** numérico.
 - **Copiar** la contraseña: se marca como sensible y se borra del portapapeles a los 30 s.
 - **Huella** para abrir, con una llave guardada en el chip de seguridad del celular.
+- **Autocompletar** en otras apps y páginas: al tocar el campo de usuario aparece «Bóveda: rellenar
+  con huella»; pones la huella, eliges la cuenta y se rellenan usuario y contraseña, sin pasar por
+  el portapapeles. Bóveda recuerda qué cuenta va en cada app (dentro de la bóveda cifrada), y la
+  próxima vez rellena sola. Se activa en *Ajustes → Autocompletar → Bóveda*.
 - **Importar notas**: pegas la nota donde tenías tus contraseñas y la app arma las cuentas; las revisas
   una por una antes de guardarlas y al final te dice qué líneas no usó. El texto pegado se borra del
   portapapeles.
@@ -73,11 +77,12 @@ Este diseño ya resiste lo que se sabe de ellas:
 ## Estructura
 
 ```
-nucleo/     Rust — cifrado, formato del archivo, generador, importación de notas y revisión
-            de contraseñas débiles (con pruebas)
+nucleo/     Rust — cifrado, formato del archivo, generador, importación de notas, revisión
+            de contraseñas débiles y sugerencias del autocompletar (con pruebas)
 android/
   src/      Rust — puente JNI: libboveda.so
-  app/      Java — pantallas, huella, portapapeles y respaldos (sin Gradle ni librerías);
+  app/      Java — pantallas, huella, portapapeles, respaldos y el servicio de autocompletar
+            (Autocompletar.java), sin Gradle ni librerías;
             los íconos se dibujan con líneas en Icono.java, sin imágenes
   armar.sh  compila Rust para arm64, Java y arma el APK firmado
 ```
@@ -98,16 +103,18 @@ bash android/armar.sh prueba    # copia aparte con capturas permitidas, para rev
 
 ## Pruebas
 
-- **34 pruebas** del núcleo. Entre otras:
+- **38 pruebas** del núcleo. Entre otras:
   - el archivo no deja ver ningún nombre ni contraseña;
   - una maestra incorrecta o un solo bit alterado impiden abrirlo;
   - no se pisa una bóveda que ya existe ni se repiten nombres;
   - al cambiar la maestra, la vieja deja de funcionar;
   - los PIN salen solo con números;
   - la importación reconoce distintos formatos de nota y no pierde ninguna línea;
-  - la revisión marca las contraseñas débiles y deja pasar las buenas y los PIN de banco.
+  - la revisión marca las contraseñas débiles y deja pasar las buenas y los PIN de banco;
+  - el autocompletar sugiere primero la cuenta ya usada en esa app, y editar la cuenta no la olvida.
 - Prueba de punta a punta en un celular real, por `adb`: crear, agregar, buscar, copiar y borrar el
-  portapapeles, bloqueo, editar, borrar, cambiar la maestra, y respaldar y restaurar. La importación
+  portapapeles, bloqueo, editar, borrar, cambiar la maestra, respaldar y restaurar, y autocompletar
+  en una app de inicio de sesión de prueba. La importación
   de notas se usó de verdad para pasar las contraseñas de las notas del celular a la app.
 
 ## Límites (para ser honesto)

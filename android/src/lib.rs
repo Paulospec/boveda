@@ -246,3 +246,50 @@ pub extern "system" fn Java_app_boveda_Nucleo_importar<'l>(
     })();
     entregar(&mut env, r, std::ptr::null_mut())
 }
+
+// ---------- autocompletar ----------
+
+#[derive(Serialize)]
+struct Sugerencias {
+    clave: String,
+    cuentas: Vec<nucleo::autocompletar::Sugerencia>,
+}
+
+/// Cuentas para rellenar en otra app o página: JSON con la clave de la app y las cuentas
+/// ordenadas (asociadas, parecidas, resto). Sin contraseñas.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_boveda_Nucleo_sugerencias<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    paquete: JString<'l>,
+    dominio: JString<'l>,
+) -> jstring {
+    let r = (|| {
+        let paquete = texto(&mut env, &paquete)?;
+        let dominio = texto(&mut env, &dominio)?;
+        let clave = nucleo::autocompletar::clave(&paquete, Some(&dominio));
+        let b = boveda(h)?;
+        let s = Sugerencias { cuentas: nucleo::autocompletar::sugerencias(b.entradas(), &clave), clave };
+        let json = serde_json::to_string(&s).map_err(|e| e.to_string())?;
+        a_java(&mut env, &json)
+    })();
+    entregar(&mut env, r, std::ptr::null_mut())
+}
+
+/// Recuerda que la cuenta se usa en la app o página con esa clave.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_boveda_Nucleo_asociar<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    h: jlong,
+    nombre: JString<'l>,
+    clave: JString<'l>,
+) {
+    let r = (|| {
+        let nombre = texto(&mut env, &nombre)?;
+        let clave = texto(&mut env, &clave)?;
+        boveda(h)?.asociar(&nombre, &clave).map_err(|e| e.to_string())
+    })();
+    entregar(&mut env, r, ())
+}
