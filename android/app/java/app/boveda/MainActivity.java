@@ -7,6 +7,7 @@ import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.content.res.ColorStateList;
@@ -81,13 +82,18 @@ import javax.crypto.Cipher;
 public class MainActivity extends Activity {
     private static final int RESPALDAR = 1, RESTAURAR = 2;
     private static final int SEGUNDOS_PORTAPAPELES = 30;
+    /** Cuánto espera la bóveda abierta después de que sales de la app antes de cerrarse. */
+    private static final int SEGUNDOS_GRACIA = 30;
+    /** Cuándo recordar el respaldo: hay cambios sin respaldar y pasaron estos días (o hay muchos cambios). */
+    private static final int DIAS_RESPALDO = 3, CAMBIOS_RESPALDO = 5;
     private static final String[] CATEGORIAS_BASE = {"Banco", "Compras", "Correo", "Finanzas", "Juegos", "Programación", "Redes", "Universidad", "Trabajo"};
 
     // Colores
     private static final int FONDO = 0xFF0B1018, TARJETA = 0xFF151C28, BORDE = 0xFF263043,
-            TEXTO = 0xFFEDF1F7, TENUE = 0xFF8B95A8, ACENTO = 0xFF5B8CFF, PELIGRO = 0xFFF0575D, BIEN = 0xFF2FB277;
-    /** Colores para el círculo con la inicial de cada cuenta (se elige por el nombre). */
+            TEXTO = 0xFFEDF1F7, TENUE = 0xFF8B95A8, ACENTO = 0xFF5B8CFF, PELIGRO = 0xFFF0575D, BIEN = 0xFF2FB277,
+            AVISO = 0xFFE8A33D;
     private static final Typeface MEDIA = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    /** Colores para el círculo con la inicial de cada cuenta (se elige por el nombre). */
     private static final int[] AVATARES = {0xFF5B8CFF, 0xFF2FB277, 0xFFE58A3C, 0xFFB46CF0,
             0xFFE0567A, 0xFF2BB5C4, 0xFFD4B13A, 0xFF7C8BA5};
 
@@ -95,6 +101,9 @@ public class MainActivity extends Activity {
     private final ExecutorService hilo = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable limpiarPortapapeles = this::limpiarPortapapeles;
+    private final Runnable bloqueoDiferido = () -> {
+        if (!this.visible) bloquear();   // «this.»: la variable se declara más abajo
+    };
 
     private File archivo;
     private float dp;
@@ -146,6 +155,7 @@ public class MainActivity extends Activity {
     protected void onStart() {
         super.onStart();
         visible = true;
+        ui.removeCallbacks(bloqueoDiferido);   // volviste a tiempo: sigue abierta
     }
 
     @Override
@@ -155,12 +165,18 @@ public class MainActivity extends Activity {
         if (!eligiendoArchivo) {
             huellaPedida = false;
             if (cancelarHuella != null) cancelarHuella.cancel();
-            bloquear();
+            // Si sales un momento (a copiar algo, a ver un mensaje) y vuelves antes de
+            // SEGUNDOS_GRACIA, la bóveda sigue abierta donde la dejaste. Si no, se cierra.
+            // Mientras tanto la pantalla no se ve en recientes (FLAG_SECURE).
+            ui.removeCallbacks(bloqueoDiferido);
+            if (h != 0) ui.postDelayed(bloqueoDiferido, SEGUNDOS_GRACIA * 1000L);
+            else bloquear();
         }
     }
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacks(bloqueoDiferido);
         bloquear();
         hilo.shutdown();
         super.onDestroy();
@@ -382,6 +398,15 @@ public class MainActivity extends Activity {
         barra.setPadding(0, 0, 0, px(10));
         p.addView(barra);
 
+        // Avisos: contraseñas débiles y respaldo pendiente
+        int nDebiles = debiles().size();
+        if (nDebiles > 0) {
+            p.addView(aviso(nDebiles == 1 ? "1 contraseña es débil." : nDebiles + " contraseñas son débiles.",
+                    AVISO, "Revisar", this::pantallaDebiles));
+        }
+        View respaldo = avisoRespaldo();
+        if (respaldo != null) p.addView(respaldo);
+
         // Buscador, con la lupa adentro
         final EditText buscar = campo("Buscar", false);
         buscar.setText(busqueda);
@@ -519,6 +544,73 @@ public class MainActivity extends Activity {
         if (n == 0) lista.addView(vacio("Ninguna coincide", "Prueba con otra palabra o elige «Todas»."));
     }
 
+    /** Franja de aviso con color suave, un texto y una acción a la derecha (p. ej. «Revisar»). */
+    private View aviso(String mensaje, int color, String accion, final Runnable al) {
+        LinearLayout f = fila();
+        f.setPadding(px(14), px(6), px(4), px(6));
+        GradientDrawable g = redondo((color & 0x00FFFFFF) | 0x1C000000, 14);
+        g.setStroke(px(1), (color & 0x00FFFFFF) | 0x55000000);
+        f.setBackground(g);
+        TextView t = texto(mensaje, TEXTO, 14);
+        t.setLineSpacing(0, 1.1f);
+        f.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        Button b = botonChico(accion, v -> al.run());
+        b.setTextColor(color);
+        f.addView(b);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.setMargins(0, px(4), 0, px(6));
+        f.setLayoutParams(lp);
+        return f;
+    }
+
+    /** Las cuentas cuya contraseña es débil (lo decide el núcleo, sin que la contraseña salga de Rust). */
+    private List<JSONObject> debiles() {
+        List<JSONObject> l = new ArrayList<>();
+        for (JSONObject c : cuentas) {
+            JSONArray m = c.optJSONArray("debil");
+            if (m != null && m.length() > 0) l.add(c);
+        }
+        return l;
+    }
+
+    private void pantallaDebiles() {
+        LinearLayout p = columna();
+        p.addView(barraVolver("Contraseñas débiles", this::pantallaLista));
+        List<JSONObject> l = debiles();
+        if (l.isEmpty()) {
+            p.addView(vacio("Todas tus contraseñas están bien", "Ninguna es corta, común ni fácil de adivinar."));
+        } else {
+            p.addView(caja("Para arreglar una: entra a esa cuenta en su app o página y cambia la contraseña allí "
+                    + "por una generada (aquí: Editar → Generar). Después guárdala en Bóveda. "
+                    + "Si solo la cambias aquí, la cuenta sigue con la vieja.", AVISO));
+            for (final JSONObject c : l) {
+                final String nombre = c.optString("nombre");
+                LinearLayout f = fila();
+                f.setGravity(Gravity.TOP);
+                f.setPadding(px(12), px(12), px(12), px(12));
+                f.setBackground(conToque(redondo(TARJETA, 16), false));
+                f.addView(avatar(nombre, 42));
+                LinearLayout textos = new LinearLayout(this);
+                textos.setOrientation(LinearLayout.VERTICAL);
+                textos.setPadding(px(14), 0, 0, 0);
+                TextView tn = texto(nombre, TEXTO, 16);
+                tn.setTypeface(MEDIA);
+                textos.addView(tn);
+                JSONArray m = c.optJSONArray("debil");
+                for (int i = 0; m != null && i < m.length(); i++) {
+                    textos.addView(texto("•  " + m.optString(i), AVISO, 14));
+                }
+                f.addView(textos, new LinearLayout.LayoutParams(0, -2, 1));
+                f.setOnClickListener(v -> pantallaDetalle(nombre));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                lp.setMargins(0, px(4), 0, px(4));
+                p.addView(f, lp);
+            }
+        }
+        atras = this::pantallaLista;
+        mostrar(scroll(p));
+    }
+
     /** Lo que se ve cuando la lista está vacía: un ícono grande y dos líneas. */
     private View vacio(String titulo, String detalle) {
         LinearLayout v = columna();
@@ -610,6 +702,13 @@ public class MainActivity extends Activity {
         fc.addView(botonIcono(Icono.COPIAR, ACENTO, v -> copiarContrasena(nombre)));
         p.addView(etiqueta("Contraseña"));
         p.addView(tarjeta(fc));
+        JSONArray motivos = c.optJSONArray("debil");
+        if (motivos != null && motivos.length() > 0) {
+            StringBuilder sb = new StringBuilder("Contraseña débil:");
+            for (int i = 0; i < motivos.length(); i++) sb.append("\n•  ").append(motivos.optString(i));
+            sb.append("\nCámbiala en su app o página y luego aquí (Editar → Generar).");
+            p.addView(caja(sb.toString(), AVISO));
+        }
 
         String notas = c.optString("notas");
         if (!notas.isEmpty()) p.addView(dato("Notas", notas, null));
@@ -824,12 +923,13 @@ public class MainActivity extends Activity {
     }
 
     private void menu() {
-        String[] opciones = {"Importar notas", "Guardar un respaldo", "Cambiar contraseña maestra",
-                huella.activada() ? "Desactivar huella" : "Activar huella"};
+        String[] opciones = {"Revisar contraseñas débiles", "Importar notas", "Guardar un respaldo",
+                "Cambiar contraseña maestra", huella.activada() ? "Desactivar huella" : "Activar huella"};
         new AlertDialog.Builder(this).setItems(opciones, (d, i) -> {
-            if (i == 0) pantallaImportar();
-            else if (i == 1) elegirRespaldo();
-            else if (i == 2) pantallaCambiarMaestra();
+            if (i == 0) pantallaDebiles();
+            else if (i == 1) pantallaImportar();
+            else if (i == 2) elegirRespaldo();
+            else if (i == 3) pantallaCambiarMaestra();
             else if (huella.activada()) {
                 huella.desactivar();
                 avisar("Huella desactivada.");
@@ -1290,7 +1390,12 @@ public class MainActivity extends Activity {
             try (InputStream in = new FileInputStream(archivo);
                  OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
                 copiarFlujo(in, out);
+                // Solo la fecha (no es secreta): sirve para recordarte el próximo respaldo.
+                ajustes().edit().putLong("ultimoRespaldo", System.currentTimeMillis() / 1000).apply();
                 avisar("Respaldo guardado. Se abre con tu contraseña maestra actual.");
+                ui.post(() -> {
+                    if (h != 0 && visible) pantallaLista();   // para que se quite el aviso
+                });
             } catch (Exception e) {
                 avisar("No se pudo guardar el respaldo: " + e.getMessage());
             }
@@ -1340,6 +1445,29 @@ public class MainActivity extends Activity {
             return;
         }
         pantallaDesbloquear("✓ Respaldo restaurado. Ábrelo con la contraseña maestra de ese respaldo.");
+    }
+
+    private SharedPreferences ajustes() {
+        return getSharedPreferences("ajustes", MODE_PRIVATE);
+    }
+
+    /** El aviso de respaldo, o null si no hace falta. */
+    private View avisoRespaldo() {
+        if (cuentas.isEmpty()) return null;
+        long ultimo = ajustes().getLong("ultimoRespaldo", 0);
+        Runnable respaldar = this::elegirRespaldo;
+        if (ultimo == 0) {
+            return aviso("Todavía no hay un respaldo registrado. Si pierdes el celular, pierdes tus contraseñas.",
+                    AVISO, "Respaldar", respaldar);
+        }
+        int cambios = 0;
+        for (JSONObject c : cuentas) if (c.optLong("modificada") > ultimo) cambios++;
+        long dias = (System.currentTimeMillis() / 1000 - ultimo) / 86400;
+        if (cambios == 0 || (dias < DIAS_RESPALDO && cambios < CAMBIOS_RESPALDO)) return null;
+        String cuando = dias == 0 ? "hoy" : dias == 1 ? "ayer" : "hace " + dias + " días";
+        String sin = cambios == 1 ? "1 cuenta nueva o cambiada" : cambios + " cuentas nuevas o cambiadas";
+        return aviso("Último respaldo: " + cuando + ". Desde entonces hay " + sin + " sin respaldar.",
+                AVISO, "Respaldar", respaldar);
     }
 
     private static void copiarFlujo(InputStream in, OutputStream out) throws java.io.IOException {

@@ -21,7 +21,10 @@ final class Nucleo {
     /** Borra la llave y las contraseñas de la memoria. */
     static synchronized native void cerrar(long h);
 
-    /** JSON con nombre, usuario, notas, categoria y modificada de cada cuenta (sin contraseñas). */
+    /**
+     * JSON con nombre, usuario, notas, categoria, modificada y debil (por qué su contraseña es
+     * débil; vacío si está bien) de cada cuenta. Las contraseñas no vienen.
+     */
     static synchronized native String lista(long h);
 
     static synchronized native String contrasena(long h, String nombre);

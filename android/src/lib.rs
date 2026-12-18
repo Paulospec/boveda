@@ -103,6 +103,8 @@ struct Vista<'a> {
     notas: &'a str,
     categoria: &'a str,
     modificada: u64,
+    /// Por qué la contraseña es débil (vacío si está bien). La contraseña no sale de Rust.
+    debil: Vec<&'static str>,
 }
 
 #[unsafe(no_mangle)]
@@ -122,6 +124,7 @@ pub extern "system" fn Java_app_boveda_Nucleo_lista<'l>(
                 notas: &e.notas,
                 categoria: &e.categoria,
                 modificada: e.modificada,
+                debil: nucleo::fuerza::motivos(e),
             })
             .collect();
         let json = serde_json::to_string(&vistas).map_err(|e| e.to_string())?;

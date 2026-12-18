@@ -1,8 +1,10 @@
-//! Núcleo del gestor de contraseñas: cifrado, formato del archivo y generador.
-//! No tiene pantallas: la terminal (`cli`) y la app de escritorio lo usan por igual.
+//! Núcleo del gestor de contraseñas: cifrado, formato del archivo, generador, importación
+//! de notas y revisión de contraseñas débiles.
+//! No tiene pantallas: la app de Android lo usa a través del puente de `android/`.
 
 pub mod boveda;
 pub mod cifrado;
+pub mod fuerza;
 pub mod generador;
 pub mod importar;
 

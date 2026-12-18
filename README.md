@@ -7,6 +7,15 @@ Todo queda en el celular: la app no tiene permiso de internet.
 > AES-256-GCM, memory zeroization, atomic writes) and called from a plain-Java Android app through JNI.
 > Fingerprint unlock uses a hardware-backed Android Keystore key. No Gradle, no internet permission.
 
+<p align="center">
+  <img src="docs/capturas/entrada.png" width="24%" alt="Pantalla de entrada">
+  <img src="docs/capturas/lista.png" width="24%" alt="Lista de cuentas con avisos">
+  <img src="docs/capturas/detalle.png" width="24%" alt="Detalle de una cuenta">
+  <img src="docs/capturas/debiles.png" width="24%" alt="Contraseñas débiles">
+</p>
+<p align="center"><sub>Capturas con datos inventados, hechas con la copia de prueba (<code>armar.sh prueba</code>):
+la app real no deja tomar capturas.</sub></p>
+
 ## Por qué lo hice
 
 Guardaba mis contraseñas en las notas del celular, donde cualquiera que abra el teléfono las ve.
@@ -21,9 +30,12 @@ En vez de instalar una app ajena, quise hacer la mía y entender de verdad cómo
 - **Importar notas**: pegas la nota donde tenías tus contraseñas y la app arma las cuentas; las revisas
   una por una antes de guardarlas y al final te dice qué líneas no usó. El texto pegado se borra del
   portapapeles.
-- **Respaldo y restauración** de la bóveda cifrada (por ejemplo, en Drive).
-- **Bloqueo automático** al salir de la app. **Sin capturas de pantalla**, y en la lista de apps
-  recientes se ve en blanco.
+- **Contraseñas débiles**: avisa cuáles son cortas, comunes, solo números o letras, o llevan tu
+  usuario, y explica por qué. La revisión se hace en Rust: las contraseñas no pasan a Java.
+- **Respaldo y restauración** de la bóveda cifrada (por ejemplo, en Drive), con un **recordatorio**
+  cuando hay cuentas nuevas o cambiadas sin respaldar.
+- **Bloqueo automático** a los 30 s de salir de la app (si vuelves antes, sigue donde la dejaste).
+  **Sin capturas de pantalla**, y en la lista de apps recientes se ve en blanco.
 
 ## Cómo protege los datos
 
@@ -58,7 +70,8 @@ Este diseño ya resiste lo que se sabe de ellas:
 ## Estructura
 
 ```
-nucleo/     Rust — cifrado, formato del archivo, generador e importación de notas (con pruebas)
+nucleo/     Rust — cifrado, formato del archivo, generador, importación de notas y revisión
+            de contraseñas débiles (con pruebas)
 android/
   src/      Rust — puente JNI: libboveda.so
   app/      Java — pantallas, huella, portapapeles y respaldos (sin Gradle ni librerías);
@@ -82,13 +95,14 @@ bash android/armar.sh prueba    # copia aparte con capturas permitidas, para rev
 
 ## Pruebas
 
-- **28 pruebas** del núcleo. Entre otras:
+- **34 pruebas** del núcleo. Entre otras:
   - el archivo no deja ver ningún nombre ni contraseña;
   - una maestra incorrecta o un solo bit alterado impiden abrirlo;
   - no se pisa una bóveda que ya existe ni se repiten nombres;
   - al cambiar la maestra, la vieja deja de funcionar;
   - los PIN salen solo con números;
-  - la importación reconoce distintos formatos de nota y no pierde ninguna línea.
+  - la importación reconoce distintos formatos de nota y no pierde ninguna línea;
+  - la revisión marca las contraseñas débiles y deja pasar las buenas y los PIN de banco.
 - Prueba de punta a punta en un celular real, por `adb`: crear, agregar, buscar, copiar y borrar el
   portapapeles, bloqueo, editar, borrar, cambiar la maestra, y respaldar y restaurar. La importación
   de notas se usó de verdad para pasar las contraseñas de las notas del celular a la app.
@@ -99,3 +113,7 @@ bash android/armar.sh prueba    # copia aparte con capturas permitidas, para rev
 - Java no permite borrar sus `String` de la memoria, así que lo que se muestra en pantalla vive ahí un
   rato hasta que lo limpia el recolector de basura.
 - Si olvidas la contraseña maestra, la bóveda no se puede recuperar. Es a propósito.
+
+## Licencia
+
+[MIT](LICENSE): puedes usar, copiar y cambiar el código libremente, citando al autor.
