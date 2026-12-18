@@ -3,3 +3,4 @@ target/
 *.boveda.tmp
 android/build/
 android/firma.keystore
+android/firma.clave

@@ -10,16 +10,20 @@ SDK="$HOME/Android/Sdk"
 NDK="$SDK/ndk/27.2.12479018"
 BT="$SDK/build-tools/35.0.1"
 PLAT="$SDK/platforms/android-35/android.jar"
-ADB="/mnt/c/Users/PAULO/android-tools/platform-tools/adb.exe"
+ADB="${ADB:-adb}"         # en WSL se puede usar el adb.exe de Windows: ADB=/mnt/c/.../adb.exe
 MIN_SDK=28
 OBJETIVO_SDK=34
 VERSION_CODE=2
 VERSION_NAME=0.2
-FIRMA="firma.keystore"   # llave para firmar: solo en esta laptop, nunca en git (sin ella no se puede actualizar la app)
+# Llave para firmar y su clave: solo en esta máquina, nunca en git.
+# Sin ellas no se puede instalar una actualización encima (habría que desinstalar y se perdería la bóveda).
+FIRMA="firma.keystore"
+CLAVE_FIRMA="firma.clave"
 
 if [ ! -f "$FIRMA" ]; then
+  [ -f "$CLAVE_FIRMA" ] || (umask 077; head -c 24 /dev/urandom | base64 > "$CLAVE_FIRMA")
   keytool -genkeypair -keystore "$FIRMA" -alias boveda -keyalg RSA -keysize 3072 -validity 10000 \
-    -storepass boveda-firma -keypass boveda-firma -dname "CN=Boveda" >/dev/null 2>&1
+    -storepass "$(cat "$CLAVE_FIRMA")" -keypass "$(cat "$CLAVE_FIRMA")" -dname "CN=Boveda" >/dev/null 2>&1
 fi
 
 # 1) Núcleo en Rust → libboveda.so
@@ -41,12 +45,13 @@ javac -source 8 -target 8 -bootclasspath "$PLAT:$BT/core-lambda-stubs.jar" -enco
 cp "$t/base.apk" "$t/sin-firma.apk"
 (cd "$t" && zip -q -j sin-firma.apk classes.dex && zip -q sin-firma.apk lib/arm64-v8a/libboveda.so)
 "$BT/zipalign" -f -p 4 "$t/sin-firma.apk" "$t/alineada.apk"
-"$BT/apksigner" sign --ks "$FIRMA" --ks-pass pass:boveda-firma --key-pass pass:boveda-firma \
+"$BT/apksigner" sign --ks "$FIRMA" --ks-pass "file:$CLAVE_FIRMA" \
   --out build/Boveda.apk "$t/alineada.apk"
 rm -rf "$t"
 echo "Listo: android/build/Boveda.apk ($(du -h build/Boveda.apk | cut -f1))"
 
 if [ "${1:-}" = "instalar" ]; then
-  cp build/Boveda.apk /mnt/c/Users/PAULO/android-tools/Boveda.apk
-  "$ADB" install -r 'C:\Users\PAULO\android-tools\Boveda.apk'
+  apk=build/Boveda.apk
+  [[ "$ADB" == *.exe ]] && apk=$(wslpath -w "$apk")   # adb.exe de Windows necesita ruta de Windows
+  "$ADB" install -r "$apk"   # -r: actualiza sin borrar la bóveda
 fi
