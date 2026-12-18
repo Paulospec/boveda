@@ -32,8 +32,11 @@ En vez de instalar una app ajena, quise hacer la mía y entender de verdad cómo
   portapapeles.
 - **Contraseñas débiles**: avisa cuáles son cortas, comunes, solo números o letras, o llevan tu
   usuario, y explica por qué. La revisión se hace en Rust: las contraseñas no pasan a Java.
-- **Respaldo y restauración** de la bóveda cifrada (por ejemplo, en Drive), con un **recordatorio**
-  cuando hay cuentas nuevas o cambiadas sin respaldar.
+- **Espera tras intentos fallidos**: cada 5 maestras mal escritas hay que esperar (1 min la primera
+  vez, después 5 min). La espera sigue aunque cierres la app.
+- **Respaldo y restauración** de la bóveda cifrada (por ejemplo, en Drive). Cada respaldo
+  **reemplaza al anterior** (el mismo archivo, sin preguntar), y hay un **recordatorio** cuando hay
+  cuentas nuevas o cambiadas sin respaldar.
 - **Bloqueo automático** a los 30 s de salir de la app (si vuelves antes, sigue donde la dejaste).
   **Sin capturas de pantalla**, y en la lista de apps recientes se ve en blanco.
 

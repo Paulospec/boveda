@@ -86,6 +86,9 @@ public class MainActivity extends Activity {
     private static final int SEGUNDOS_GRACIA = 30;
     /** Cuándo recordar el respaldo: hay cambios sin respaldar y pasaron estos días (o hay muchos cambios). */
     private static final int DIAS_RESPALDO = 3, CAMBIOS_RESPALDO = 5;
+    /** Cada INTENTOS_MAX contraseñas maestras mal escritas, hay que esperar: la 1.ª vez 1 min, después 5. */
+    private static final int INTENTOS_MAX = 5;
+    private static final long ESPERA_PRIMERA = 60_000, ESPERA_SIGUIENTES = 5 * 60_000;
     private static final String[] CATEGORIAS_BASE = {"Banco", "Compras", "Correo", "Finanzas", "Juegos", "Programación", "Redes", "Universidad", "Trabajo"};
 
     // Colores
@@ -101,6 +104,7 @@ public class MainActivity extends Activity {
     private final ExecutorService hilo = Executors.newSingleThreadExecutor();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable limpiarPortapapeles = this::limpiarPortapapeles;
+    private Runnable cuentaAtras;      // actualiza «Espera 0:42» en la pantalla de entrada
     private final Runnable bloqueoDiferido = () -> {
         if (!this.visible) bloquear();   // «this.»: la variable se declara más abajo
     };
@@ -279,6 +283,7 @@ public class MainActivity extends Activity {
         }
         p.addView(enlace("Restaurar un respaldo", v -> elegirRestaurar()));
         abrir.setOnClickListener(v -> {
+            if (esperaRestante() > 0) return;
             final byte[] clave = bytes(m);
             if (clave.length == 0) return;
             abrirCon(clave, false);
@@ -291,7 +296,57 @@ public class MainActivity extends Activity {
         mostrar(scroll(p));
         avisoDesbloqueo = error;
         enDesbloqueo = true;
-        if (!huella.activada()) teclado(m);
+        if (esperaRestante() > 0) mostrarEspera(abrir, error, m);
+        else if (!huella.activada()) teclado(m);
+    }
+
+    /** Milisegundos que faltan para poder probar otra vez la maestra (0 = ya se puede). */
+    private long esperaRestante() {
+        long hasta = ajustes().getLong("esperaHasta", 0);
+        long falta = hasta - System.currentTimeMillis();
+        // Si alguien atrasa el reloj del celular para saltarse la espera, no cuenta más de lo debido.
+        return Math.max(0, Math.min(falta, ESPERA_SIGUIENTES));
+    }
+
+    /** Desactiva «Abrir» y muestra cuánto falta, segundo a segundo. La huella sigue funcionando. */
+    private void mostrarEspera(final Button abrir, final TextView error, final EditText m) {
+        abrir.setEnabled(false);
+        abrir.setAlpha(0.4f);
+        cuentaAtras = new Runnable() {
+            public void run() {
+                long falta = esperaRestante();
+                if (falta <= 0) {
+                    abrir.setEnabled(true);
+                    abrir.setAlpha(1f);
+                    error.setText("");
+                    if (!huella.activada()) teclado(m);
+                    return;
+                }
+                long seg = (falta + 999) / 1000;
+                error.setTextColor(PELIGRO);
+                error.setText(String.format(Locale.ROOT, "Demasiados intentos. Espera %d:%02d para volver a probar%s.",
+                        seg / 60, seg % 60, huella.activada() ? " (o usa la huella)" : ""));
+                ui.postDelayed(this, 1000);
+            }
+        };
+        cuentaAtras.run();
+    }
+
+    /** Cuenta un intento fallido con la maestra y, cada INTENTOS_MAX, impone la espera. */
+    private String contarFallo(String mensaje) {
+        if (!mensaje.isEmpty()) mensaje = mensaje.substring(0, 1).toUpperCase(Locale.ROOT) + mensaje.substring(1);
+        int fallos = ajustes().getInt("fallos", 0) + 1;
+        SharedPreferences.Editor e = ajustes().edit().putInt("fallos", fallos);
+        if (fallos % INTENTOS_MAX == 0) {
+            long espera = fallos == INTENTOS_MAX ? ESPERA_PRIMERA : ESPERA_SIGUIENTES;
+            e.putLong("esperaHasta", System.currentTimeMillis() + espera);
+            e.apply();
+            return mensaje;
+        }
+        e.apply();
+        int quedan = INTENTOS_MAX - fallos % INTENTOS_MAX;
+        return mensaje + (quedan == 1 ? ". Te queda 1 intento antes de tener que esperar."
+                : ". Te quedan " + quedan + " intentos antes de tener que esperar.");
     }
 
     /** Abre con la maestra (escrita o sacada con la huella) y luego llena el arreglo de ceros. */
@@ -308,6 +363,8 @@ public class MainActivity extends Activity {
                         // La maestra guardada ya no sirve (se cambió en otro lado): se olvida.
                         huella.desactivar();
                         m = "La huella quedó desactualizada. Abre con la contraseña maestra y vuelve a activarla.";
+                    } else {
+                        m = contarFallo(m);
                     }
                     pantallaDesbloquear(m);
                 });
@@ -360,6 +417,7 @@ public class MainActivity extends Activity {
                 return;
             }
             h = x;
+            ajustes().edit().putInt("fallos", 0).putLong("esperaHasta", 0).apply();
             cargar(json);
             pantallaLista();
         });
@@ -923,13 +981,17 @@ public class MainActivity extends Activity {
     }
 
     private void menu() {
-        String[] opciones = {"Revisar contraseñas débiles", "Importar notas", "Guardar un respaldo",
+        boolean hayRespaldo = ajustes().getString("uriRespaldo", null) != null;
+        String[] opciones = {"Revisar contraseñas débiles", "Importar notas",
+                hayRespaldo ? "Actualizar el respaldo" : "Guardar un respaldo",
+                "Guardar el respaldo en otro lugar",
                 "Cambiar contraseña maestra", huella.activada() ? "Desactivar huella" : "Activar huella"};
         new AlertDialog.Builder(this).setItems(opciones, (d, i) -> {
             if (i == 0) pantallaDebiles();
             else if (i == 1) pantallaImportar();
-            else if (i == 2) elegirRespaldo();
-            else if (i == 3) pantallaCambiarMaestra();
+            else if (i == 2) respaldar();
+            else if (i == 3) elegirRespaldo();
+            else if (i == 4) pantallaCambiarMaestra();
             else if (huella.activada()) {
                 huella.desactivar();
                 avisar("Huella desactivada.");
@@ -1082,6 +1144,21 @@ public class MainActivity extends Activity {
         nota.setGravity(Gravity.TOP | Gravity.START);
         p.addView(nota);
         final TextView error = texto("", PELIGRO, 14);
+        // Un toque mete lo que copiaste, sin depender del menú «Pegar» del celular.
+        Button pegar = conIcono(botonBorde("Pegar lo que copiaste", ACENTO), Icono.COPIAR);
+        pegar.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData clip = cm.getPrimaryClip();
+            CharSequence t = clip == null || clip.getItemCount() == 0 ? null : clip.getItemAt(0).coerceToText(this);
+            if (t == null || t.toString().trim().isEmpty()) {
+                error.setText("No hay nada copiado. Ve a tu nota, toca Seleccionar todo → Copiar, y vuelve.");
+                return;
+            }
+            error.setText("");
+            nota.setText(t);
+            nota.setSelection(0);
+        });
+        p.addView(pegar);
         p.addView(error);
         Button revisar = boton("Revisar", ACENTO);
         p.addView(revisar);
@@ -1357,11 +1434,24 @@ public class MainActivity extends Activity {
 
     // ================= respaldos =================
 
+    /**
+     * Guarda el respaldo encima del anterior (el mismo archivo, sin preguntar dónde), así no se
+     * juntan cientos de copias. La primera vez, o si el anterior ya no existe, pregunta dónde.
+     */
+    private void respaldar() {
+        String anterior = ajustes().getString("uriRespaldo", null);
+        if (anterior == null) elegirRespaldo();
+        else guardarRespaldo(Uri.parse(anterior), true);
+    }
+
+    /** Pregunta dónde guardar el respaldo (por ejemplo, una carpeta de Drive). */
     private void elegirRespaldo() {
         Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/octet-stream");
-        i.putExtra(Intent.EXTRA_TITLE, "respaldo-" + new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date()) + ".boveda");
+        i.putExtra(Intent.EXTRA_TITLE, "respaldo-boveda.boveda");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         eligiendoArchivo = true;
         startActivityForResult(i, RESPALDAR);
     }
@@ -1380,26 +1470,59 @@ public class MainActivity extends Activity {
         eligiendoArchivo = false;
         if (resultado != RESULT_OK || datos == null || datos.getData() == null) return;
         final Uri uri = datos.getData();
-        if (pedido == RESPALDAR) guardarRespaldo(uri);
+        if (pedido == RESPALDAR) {
+            // Se pide permiso duradero sobre ese archivo para poder reemplazarlo la próxima vez.
+            try {
+                getContentResolver().takePersistableUriPermission(uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                ajustes().edit().putString("uriRespaldo", uri.toString()).apply();
+            } catch (Exception sinPermiso) {
+                ajustes().edit().remove("uriRespaldo").apply();   // ese lugar no lo permite: se preguntará cada vez
+            }
+            guardarRespaldo(uri, false);
+        }
         else if (pedido == RESTAURAR) leerRespaldo(uri);
     }
 
-    /** El respaldo es una copia exacta del archivo: va cifrado, igual que en el celular. */
-    private void guardarRespaldo(final Uri uri) {
+    /**
+     * El respaldo es una copia exacta del archivo: va cifrado, igual que en el celular.
+     * reemplazo = true: escribe encima del respaldo anterior; si ya no se puede, pregunta dónde.
+     */
+    private void guardarRespaldo(final Uri uri, final boolean reemplazo) {
         hilo.execute(() -> {
-            try (InputStream in = new FileInputStream(archivo);
-                 OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
-                copiarFlujo(in, out);
+            try {
+                escribirRespaldo(uri);
                 // Solo la fecha (no es secreta): sirve para recordarte el próximo respaldo.
                 ajustes().edit().putLong("ultimoRespaldo", System.currentTimeMillis() / 1000).apply();
-                avisar("Respaldo guardado. Se abre con tu contraseña maestra actual.");
+                avisar(reemplazo ? "Respaldo actualizado: reemplazó al anterior."
+                        : "Respaldo guardado. Las próximas veces se actualiza este mismo archivo.");
                 ui.post(() -> {
                     if (h != 0 && visible) pantallaLista();   // para que se quite el aviso
                 });
             } catch (Exception e) {
-                avisar("No se pudo guardar el respaldo: " + e.getMessage());
+                if (reemplazo) {
+                    // Lo borraste, lo moviste o se perdió el permiso: se elige de nuevo.
+                    ajustes().edit().remove("uriRespaldo").apply();
+                    avisar("No encontré el respaldo anterior. Elige dónde guardarlo.");
+                    ui.post(this::elegirRespaldo);
+                } else {
+                    avisar("No se pudo guardar el respaldo: " + e.getMessage());
+                }
             }
         });
+    }
+
+    private void escribirRespaldo(Uri uri) throws java.io.IOException {
+        OutputStream out;
+        try {
+            out = getContentResolver().openOutputStream(uri, "wt");   // "t": borra lo que había antes
+        } catch (Exception sinTruncar) {
+            out = getContentResolver().openOutputStream(uri, "w");    // algunos lugares no aceptan "wt"
+        }
+        if (out == null) throw new java.io.IOException("no se pudo abrir el archivo");
+        try (InputStream in = new FileInputStream(archivo); OutputStream o = out) {
+            copiarFlujo(in, o);
+        }
     }
 
     private void leerRespaldo(final Uri uri) {
@@ -1455,7 +1578,7 @@ public class MainActivity extends Activity {
     private View avisoRespaldo() {
         if (cuentas.isEmpty()) return null;
         long ultimo = ajustes().getLong("ultimoRespaldo", 0);
-        Runnable respaldar = this::elegirRespaldo;
+        Runnable respaldar = this::respaldar;
         if (ultimo == 0) {
             return aviso("Todavía no hay un respaldo registrado. Si pierdes el celular, pierdes tus contraseñas.",
                     AVISO, "Respaldar", respaldar);
@@ -1500,6 +1623,7 @@ public class MainActivity extends Activity {
 
     private void mostrar(View v) {
         enDesbloqueo = false;
+        if (cuentaAtras != null) ui.removeCallbacks(cuentaAtras);
         v.setBackgroundColor(FONDO);
         setContentView(v);
     }
