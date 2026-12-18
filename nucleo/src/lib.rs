@@ -4,6 +4,7 @@
 pub mod boveda;
 pub mod cifrado;
 pub mod generador;
+pub mod importar;
 
 pub use boveda::{Boveda, Entrada};
 pub use generador::{Opciones, generar};

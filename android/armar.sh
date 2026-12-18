@@ -13,8 +13,8 @@ PLAT="$SDK/platforms/android-35/android.jar"
 ADB="${ADB:-adb}"         # en WSL se puede usar el adb.exe de Windows: ADB=/mnt/c/.../adb.exe
 MIN_SDK=28
 OBJETIVO_SDK=34
-VERSION_CODE=2
-VERSION_NAME=0.2
+VERSION_CODE=3
+VERSION_NAME=0.3
 # Llave para firmar y su clave: solo en esta máquina, nunca en git.
 # Sin ellas no se puede instalar una actualización encima (habría que desinstalar y se perdería la bóveda).
 FIRMA="firma.keystore"

@@ -34,6 +34,9 @@ final class Nucleo {
 
     static synchronized native void cambiarMaestra(long h, byte[] nueva);
 
+    /** Arma cuentas a partir de una nota pegada: JSON con lineas, borradores y sin_usar. */
+    static native String importar(String nota);
+
     /** No toca la bóveda, así que no espera a los demás. */
     static native String generar(int largo, boolean minusculas, boolean mayusculas,
             boolean numeros, boolean simbolos);

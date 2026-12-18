@@ -75,7 +75,7 @@ import javax.crypto.Cipher;
 public class MainActivity extends Activity {
     private static final int RESPALDAR = 1, RESTAURAR = 2;
     private static final int SEGUNDOS_PORTAPAPELES = 30;
-    private static final String[] CATEGORIAS_BASE = {"Banco", "Correo", "Juegos", "Redes", "Universidad", "Trabajo"};
+    private static final String[] CATEGORIAS_BASE = {"Banco", "Compras", "Correo", "Finanzas", "Juegos", "Programación", "Redes", "Universidad", "Trabajo"};
 
     // Colores
     private static final int FONDO = 0xFF0F1420, TARJETA = 0xFF1A2232, BORDE = 0xFF2A3446,
@@ -99,6 +99,10 @@ public class MainActivity extends Activity {
     private boolean huellaPedida;       // ya se mostró la huella desde que volviste a la app
     private TextView avisoDesbloqueo;
     private CancellationSignal cancelarHuella;
+    // Importar notas: la propuesta que se está revisando (se borra al bloquear).
+    private JSONArray importLineas, importBorradores, importSinUsar;
+    private int importGuardadas;
+    private List<String> importOmitidas = new ArrayList<>();
 
     // ================= ciclo de vida =================
 
@@ -164,6 +168,7 @@ public class MainActivity extends Activity {
         cuentas = new ArrayList<>();
         busqueda = "";
         categoria = null;
+        limpiarImportacion();
         inicio(null);
     }
 
@@ -585,14 +590,7 @@ public class MainActivity extends Activity {
         p.addView(nombre);
 
         p.addView(etiqueta("Categoría"));
-        final AutoCompleteTextView cat = new AutoCompleteTextView(this);
-        estiloCampo(cat, "Categoría (opcional)");
-        cat.setThreshold(0);
-        cat.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_dropdown_item_1line, sugerenciasCategoria()));
-        cat.setOnFocusChangeListener((v, foco) -> {
-            if (foco) cat.showDropDown();
-        });
-        cat.setOnClickListener(v -> cat.showDropDown());
+        final AutoCompleteTextView cat = campoCategoria();
         p.addView(cat);
 
         p.addView(etiqueta("Usuario o correo"));
@@ -719,6 +717,18 @@ public class MainActivity extends Activity {
         if (nueva) teclado(nombre);
     }
 
+    private AutoCompleteTextView campoCategoria() {
+        final AutoCompleteTextView cat = new AutoCompleteTextView(this);
+        estiloCampo(cat, "Categoría (opcional)");
+        cat.setThreshold(0);
+        cat.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_dropdown_item_1line, sugerenciasCategoria()));
+        cat.setOnFocusChangeListener((v, foco) -> {
+            if (foco) cat.showDropDown();
+        });
+        cat.setOnClickListener(v -> cat.showDropDown());
+        return cat;
+    }
+
     private List<String> sugerenciasCategoria() {
         TreeMap<String, String> m = new TreeMap<>();
         for (String s : CATEGORIAS_BASE) m.put(s.toLowerCase(Locale.ROOT), s);
@@ -730,11 +740,12 @@ public class MainActivity extends Activity {
     }
 
     private void menu() {
-        String[] opciones = {"Guardar un respaldo", "Cambiar contraseña maestra",
+        String[] opciones = {"Importar notas", "Guardar un respaldo", "Cambiar contraseña maestra",
                 huella.activada() ? "Desactivar huella" : "Activar huella"};
         new AlertDialog.Builder(this).setItems(opciones, (d, i) -> {
-            if (i == 0) elegirRespaldo();
-            else if (i == 1) pantallaCambiarMaestra();
+            if (i == 0) pantallaImportar();
+            else if (i == 1) elegirRespaldo();
+            else if (i == 2) pantallaCambiarMaestra();
             else if (huella.activada()) {
                 huella.desactivar();
                 avisar("Huella desactivada.");
@@ -871,6 +882,249 @@ public class MainActivity extends Activity {
         atras = this::pantallaLista;
         mostrar(scroll(p));
         teclado(m);
+    }
+
+    // ================= importar notas =================
+
+    private void pantallaImportar() {
+        LinearLayout p = columna();
+        p.addView(barraVolver("Importar notas", this::pantallaLista));
+        p.addView(texto("Copia tu nota completa y pégala aquí. La app arma las cuentas y tú revisas cada una antes de guardarla.", TENUE, 15));
+        final EditText nota = campo("Pega aquí tu nota", false);
+        nota.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        nota.setSingleLine(false);
+        nota.setMinLines(8);
+        nota.setMaxLines(14);
+        nota.setGravity(Gravity.TOP | Gravity.START);
+        p.addView(nota);
+        final TextView error = texto("", PELIGRO, 14);
+        p.addView(error);
+        Button revisar = boton("Revisar", ACENTO);
+        p.addView(revisar);
+        revisar.setOnClickListener(v -> {
+            String t = nota.getText().toString();
+            if (t.trim().isEmpty()) return;
+            nota.getText().clear();
+            limpiarPortapapeles();   // la nota entera quedó copiada: se borra
+            try {
+                JSONObject o = new JSONObject(Nucleo.importar(t));
+                importLineas = o.getJSONArray("lineas");
+                importBorradores = o.getJSONArray("borradores");
+                importSinUsar = o.getJSONArray("sin_usar");
+                importGuardadas = 0;
+                importOmitidas = new ArrayList<>();
+                if (importBorradores.length() == 0) {
+                    limpiarImportacion();
+                    error.setText("No encontré ninguna cuenta en ese texto.");
+                    return;
+                }
+                pantallaBorrador(0);
+            } catch (Exception e) {
+                error.setText(String.valueOf(e.getMessage()));
+            }
+        });
+        atras = this::pantallaLista;
+        mostrar(scroll(p));
+        teclado(nota);
+    }
+
+    private void pantallaBorrador(final int k) {
+        if (importBorradores == null) {
+            pantallaLista();
+            return;
+        }
+        if (k >= importBorradores.length()) {
+            pantallaFinImportar();
+            return;
+        }
+        final JSONObject b = importBorradores.optJSONObject(k);
+        LinearLayout p = columna();
+        p.addView(barraVolver("Cuenta " + (k + 1) + " de " + importBorradores.length(), this::salirImportacion));
+
+        StringBuilder origen = new StringBuilder();
+        JSONArray ls = b.optJSONArray("lineas");
+        for (int i = 0; ls != null && i < ls.length(); i++) {
+            if (origen.length() > 0) origen.append('\n');
+            origen.append(importLineas.optString(ls.optInt(i)));
+        }
+        p.addView(etiqueta("En tu nota decía"));
+        TextView o = texto(origen.toString(), TENUE, 14);
+        o.setTypeface(Typeface.MONOSPACE);
+        p.addView(tarjeta(o));
+
+        p.addView(etiqueta("Nombre"));
+        final EditText nombre = campo("Nombre", false);
+        nombre.setText(b.optString("nombre"));
+        p.addView(nombre);
+        p.addView(etiqueta("Categoría"));
+        final AutoCompleteTextView cat = campoCategoria();
+        cat.setText(b.optString("categoria"));
+        p.addView(cat);
+        p.addView(etiqueta("Usuario o correo"));
+        final EditText usuario = campo("Usuario", false);
+        usuario.setText(b.optString("usuario"));
+        p.addView(usuario);
+        p.addView(etiqueta("Contraseña"));
+        final EditText clave = campo("Contraseña", false);
+        clave.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        clave.setTypeface(Typeface.MONOSPACE);
+        clave.setText(b.optString("contrasena"));
+        p.addView(clave);
+        p.addView(etiqueta("Notas"));
+        final EditText notas = campo("Notas (opcional)", false);
+        notas.setText(b.optString("notas"));
+        p.addView(notas);
+        if (cuenta(b.optString("nombre")) != null) {
+            p.addView(caja("Ya tienes una cuenta con este nombre: cámbiale el nombre o sáltala.", PELIGRO));
+        }
+
+        final TextView error = texto("", PELIGRO, 14);
+        p.addView(error);
+        LinearLayout acciones = fila();
+        Button saltar = boton("Saltar", BORDE);
+        final Button guardar = boton("Guardar", BIEN);
+        LinearLayout.LayoutParams mitad = new LinearLayout.LayoutParams(0, px(50), 1);
+        mitad.setMargins(0, px(10), px(8), 0);
+        acciones.addView(saltar, mitad);
+        LinearLayout.LayoutParams mitad2 = new LinearLayout.LayoutParams(0, px(50), 1);
+        mitad2.setMargins(0, px(10), 0, 0);
+        acciones.addView(guardar, mitad2);
+        p.addView(acciones);
+        p.addView(enlace("Guardar esta y todas las que faltan sin revisar", v -> {
+            String[] actual = {nombre.getText().toString().trim(), usuario.getText().toString(),
+                    clave.getText().toString(), notas.getText().toString(), cat.getText().toString()};
+            guardarTodas(k, actual);
+        }));
+
+        saltar.setOnClickListener(v -> {
+            importOmitidas.add(b.optString("nombre") + " (saltada)");
+            pantallaBorrador(k + 1);
+        });
+        guardar.setOnClickListener(v -> {
+            final String n = nombre.getText().toString().trim();
+            if (n.isEmpty()) {
+                error.setText("Ponle un nombre.");
+                return;
+            }
+            final String u = usuario.getText().toString(), c = clave.getText().toString(),
+                    no = notas.getText().toString(), ca = cat.getText().toString();
+            guardar.setEnabled(false);
+            final long x = h;
+            hilo.execute(() -> {
+                try {
+                    Nucleo.guardar(x, "", n, u, c, no, ca);
+                    final String json = Nucleo.lista(x);
+                    ui.post(() -> {
+                        if (h != x) return;
+                        cargar(json);
+                        importGuardadas++;
+                        pantallaBorrador(k + 1);
+                    });
+                } catch (Exception e) {
+                    ui.post(() -> {
+                        error.setText(e.getMessage());
+                        guardar.setEnabled(true);
+                    });
+                }
+            });
+        });
+        atras = this::salirImportacion;
+        mostrar(scroll(p));
+    }
+
+    /** Guarda la actual (con lo que editaste) y las que faltan tal como vinieron. */
+    private void guardarTodas(final int desde, final String[] actual) {
+        final long x = h;
+        final JSONArray bs = importBorradores;
+        hilo.execute(() -> {
+            int ok = 0;
+            final List<String> fallidas = new ArrayList<>();
+            for (int i = desde; i < bs.length(); i++) {
+                JSONObject b = bs.optJSONObject(i);
+                String[] d = i == desde ? actual : new String[]{b.optString("nombre"), b.optString("usuario"),
+                        b.optString("contrasena"), b.optString("notas"), b.optString("categoria")};
+                try {
+                    Nucleo.guardar(x, "", d[0], d[1], d[2], d[3], d[4]);
+                    ok++;
+                } catch (Exception e) {
+                    fallidas.add(d[0] + " (" + e.getMessage() + ")");
+                }
+            }
+            final int guardadas = ok;
+            String json;
+            try {
+                json = Nucleo.lista(x);
+            } catch (Exception e) {
+                json = null;
+            }
+            final String j = json;
+            ui.post(() -> {
+                if (h != x) return;
+                if (j != null) cargar(j);
+                importGuardadas += guardadas;
+                importOmitidas.addAll(fallidas);
+                pantallaFinImportar();
+            });
+        });
+    }
+
+    private void pantallaFinImportar() {
+        LinearLayout p = columna();
+        p.addView(titulo("Listo"));
+        p.addView(texto("Guardaste " + importGuardadas + (importGuardadas == 1 ? " cuenta." : " cuentas."), TEXTO, 17));
+        if (!importOmitidas.isEmpty()) {
+            p.addView(etiqueta("No se guardaron"));
+            p.addView(tarjeta(texto(unir(importOmitidas), TENUE, 14)));
+        }
+        if (importSinUsar != null && importSinUsar.length() > 0) {
+            List<String> sobran = new ArrayList<>();
+            for (int i = 0; i < importSinUsar.length(); i++) sobran.add(importLineas.optString(importSinUsar.optInt(i)));
+            p.addView(etiqueta("Líneas de tu nota que no se usaron (agrégalas a mano si eran importantes)"));
+            TextView t = texto(unir(sobran), TENUE, 14);
+            t.setTypeface(Typeface.MONOSPACE);
+            p.addView(tarjeta(t));
+        }
+        p.addView(caja("Ahora:\n1. Guarda un respaldo (⋮ → Guardar un respaldo).\n2. Borra la nota original del celular.\n3. Cambia las contraseñas repetidas, empezando por tu correo.", ACENTO));
+        Button listo = boton("Listo", ACENTO);
+        listo.setOnClickListener(v -> {
+            limpiarImportacion();
+            pantallaLista();
+        });
+        p.addView(listo);
+        atras = () -> {
+            limpiarImportacion();
+            pantallaLista();
+        };
+        mostrar(scroll(p));
+    }
+
+    private void salirImportacion() {
+        new AlertDialog.Builder(this)
+                .setTitle("¿Dejar de importar?")
+                .setMessage("Las cuentas que ya guardaste se quedan. Las que faltan se descartan.")
+                .setNegativeButton("Seguir revisando", null)
+                .setPositiveButton("Salir", (d, w) -> {
+                    limpiarImportacion();
+                    pantallaLista();
+                })
+                .show();
+    }
+
+    private void limpiarImportacion() {
+        importLineas = null;
+        importBorradores = null;
+        importSinUsar = null;
+        importGuardadas = 0;
+        importOmitidas = new ArrayList<>();
+    }
+
+    private static String unir(List<String> l) {
+        StringBuilder sb = new StringBuilder();
+        for (String s : l) {
+            if (sb.length() > 0) sb.append('\n');
+            sb.append(s);
+        }
+        return sb.toString();
     }
 
     // ================= portapapeles =================

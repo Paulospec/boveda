@@ -227,3 +227,19 @@ pub extern "system" fn Java_app_boveda_Nucleo_generar<'l>(
     })();
     entregar(&mut env, r, std::ptr::null_mut())
 }
+
+/// Propuesta de cuentas a partir de una nota pegada (JSON con lineas, borradores y sin_usar).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_boveda_Nucleo_importar<'l>(
+    mut env: JNIEnv<'l>,
+    _: JClass<'l>,
+    nota: JString<'l>,
+) -> jstring {
+    let r = (|| {
+        let nota = Zeroizing::new(texto(&mut env, &nota)?);
+        let p = nucleo::importar::proponer(&nota);
+        let json = Zeroizing::new(serde_json::to_string(&p).map_err(|e| e.to_string())?);
+        a_java(&mut env, &json)
+    })();
+    entregar(&mut env, r, std::ptr::null_mut())
+}
